@@ -37,9 +37,15 @@ const SOGGETTI = {
       [[345, 195], [340, 350], [355, 450], [380, 535], [412, 595], [442, 648], [474, 698], [514, 742], [566, 782], [606, 815],
        [900, 850], [1100, 800], [1150, 600], [1150, 250], [700, 190]],
     ],
+    taglia: [
+      // riga a matita (fondo del foglio) che unisce i due piedi: via il tratto, cosi' il vuoto fra le gambe resta aperto fino ai piedi
+      [[585, 2015], [800, 2015], [800, 2200], [585, 2200]],
+    ],
     togli: [
       // carta racchiusa tra viso/spalla e la ciocca destra (a sfondo, come lo spazio a sinistra)
       [[1175, 330], [1212, 330], [1212, 1120], [1196, 1112], [1161, 1056], [1122, 999], [1080, 929], [1035, 845], [1050, 820], [1110, 780], [1170, 600]],
+      // carta fra le gambe (a sfondo, cosi' le gambe si possono muovere nella corsa): dal cavallo ai piedi, appena dentro i bordi interni delle gambe
+      [[610, 1822], [822, 1822], [822, 1900], [812, 2000], [802, 2090], [800, 2230], [530, 2230], [540, 2090], [560, 2000], [582, 1900]],
     ], testa: [0.05, 0.0, 0.95, 0.42],
   },
   'personaggio-b': {

@@ -2,7 +2,7 @@
 // Le regole stanno in logica.js (pure, senza DOM). Qui si usa solo cio' che arriva
 // dall'ambiente: avvia({ window, document, canvas, ... }).
 import * as L from './logica.js';
-import { creaCorsa } from './corsa.js';
+import { creaCorsa, disposizioneFine, decorazioniHome } from './corsa.js';
 
 const PREFISSO = 'acchiappa-tutto:';
 const CONTORNO = '#3b2a4d';
@@ -421,6 +421,7 @@ export function avvia(amb) {
   // ---------- Scappa!: disegno e input in corsa.js, regole in logica-corsa.js ----------
   const corsa = creaCorsa({
     ctx, audio, icone, spriteOggetti, disegnaSprite, rrect, pennello, tratto, percorsoStella, testo, limita, proporzione,
+    immagine: (nome) => immagini[nome],
     dim: () => ({ W, H, s: H / L.ALTEZZA, S: misura(), ins }),
     fx: {
       scintille: (x, y, n, col) => scintille(x, y, n, col),
@@ -853,13 +854,21 @@ export function avvia(amb) {
     });
   }
 
+  // sprite decorativi della Home: mai sopra i bottoni (vedi decorazioniHome in corsa.js)
+  function decorazioniHome2() {
+    const l = layout();
+    return decorazioniHome({ W, H, ins, bottoni: [l.facile, l.sfida, l.scappa, l.audio].filter(Boolean), prop: proporzione });
+  }
+  function disposizioneFine2() {
+    const l = layout();
+    const pw = Math.min(W * 0.9, 560);
+    const larghezza = (str, dim) => { ctx.font = 'bold ' + Math.round(dim) + 'px ' + FONT; return (ctx.measureText ? ctx.measureText(str).width : 0) || str.length * dim * 0.6; };
+    return disposizioneFine({ W, max: pw - 48, record: fine && !fine.nuovo ? fine.record : null, stelle: fine && fine.stelle != null ? fine.stelle : null, larghezza });
+  }
   function disegnaHome() {
     disegnaSfondo();
     const l = layout();
-    const hh = Math.min(H * 0.26, 230);
-    const wA = hh * proporzione('a'), wB = hh * proporzione('b');
-    disegnaSprite('a', ins.l + wA * 0.6 + 6, H - 10 - ins.b * 0.5, wA, hh, { sy: 1 + Math.sin(tempo * 2) * 0.015 });
-    disegnaSprite('b', W - ins.r - wB * 0.6 - 6, H - 10 - ins.b * 0.5, wB, hh, { sy: 1 + Math.sin(tempo * 2 + 1.5) * 0.015 });
+    for (const dc of decorazioniHome2()) disegnaSprite(dc.nome, dc.x, dc.fondo, dc.w, dc.h, { sy: 1 + Math.sin(tempo * 2 + (dc.nome === 'b' ? 1.5 : 0)) * 0.015 });
     titolo(W / 2, l.facile.y * 0.5 + ins.t * 0.3, limita(Math.min(W * 0.14, H * 0.1), 36, 96));
     bottone(ctx, l.facile, '#5bd16a', null);
     icone.arcobaleno(ctx, l.facile.x + l.facile.w / 2, l.facile.y + l.facile.h * 0.45, Math.min(l.facile.w, l.facile.h) * 0.85);
@@ -925,16 +934,14 @@ export function avvia(amb) {
     const b = 1 + Math.sin(tempo * 5) * 0.06;
     const ic = Math.min(zona * 0.55, pw * 0.5);
     if (fine && fine.nuovo) icone.coppa(ctx, W / 2, py + zona * 0.3, ic * b);
+    else if (fine && fine.stelle != null) icone.bandiera(ctx, W / 2, py + zona * 0.3, ic * 0.8); // corsa: metri, bandiera (la stella e' solo per le stelle)
     else icone.stella(ctx, W / 2, py + zona * 0.3, ic * 0.8);
     testo(ctx, String(fine ? fine.punteggio : 0), W / 2, py + zona * 0.72, Math.min(zona * 0.4, pw * 0.34, 140), '#ffb000');
-    if (fine && !fine.nuovo) {
-      icone.coppa(ctx, W / 2 - 34, l.rigioca.y - 20, 38);
-      testo(ctx, String(fine.record), W / 2 + 4, l.rigioca.y - 18, 32, '#fff', 'left');
-    }
-    if (fine && fine.stelle != null) {
-      const sx = fine.nuovo ? W / 2 - 20 : W / 2 + 120;
-      icone.stella(ctx, sx, l.rigioca.y - 20, 40);
-      testo(ctx, String(fine.stelle), sx + 26, l.rigioca.y - 18, 32, '#ffe27a', 'left');
+    const dis = disposizioneFine2(), ry = l.rigioca.y - 20;
+    for (const v of dis.voci) {
+      if (v.tipo === 'coppa') icone.coppa(ctx, v.icona.cx, ry, v.icona.s);
+      else icone.stella(ctx, v.icona.cx, ry, v.icona.s);
+      testo(ctx, v.testo.str, v.testo.x, ry + 2, dis.dim, v.tipo === 'coppa' ? '#fff' : '#ffe27a', 'left');
     }
     bottone(ctx, l.rigioca, '#5bd16a', 'rigioca');
     bottone(ctx, l.casaFine, '#4da6ff', 'casa');
@@ -1037,6 +1044,8 @@ export function avvia(amb) {
       particelle: particelle.length, audioAttivo: audio.attivo,
     }),
     bottoni: () => layout(),
+    decorazioniHome: () => decorazioniHome2(),
+    disposizioneFine: () => disposizioneFine2(),
     ridimensiona: ridimensionaTutto,
   };
 }

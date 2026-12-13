@@ -1,6 +1,6 @@
 // Service worker: cache-first con fallback alla rete.
 // Quando cambi un file del gioco, incrementa VERSIONE (vedi README).
-const VERSIONE = 'v2';
+const VERSIONE = 'v3';
 const CACHE = 'acchiappa-tutto-' + VERSIONE;
 
 const ESSENZIALI = [

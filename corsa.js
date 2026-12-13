@@ -8,11 +8,87 @@ const ALTEZZA_CATTIVO = 250;
 const SUOLO = C.TERRA_Y - 12; // il prato comincia un po' sopra i piedi
 const mod = (a, n) => ((a % n) + n) % n;
 
+// ---------- schermata di fine corsa: riga record + stelle (pura, per non uscire mai dallo schermo) ----------
+// larghezza(str, dim) = larghezza del testo in px. Ritorna { dim, x0, x1, voci:[{tipo:'coppa'|'stella', icona:{cx,s}, testo:{x,w,str}}] };
+// il gruppo e' centrato su W/2 e, se serve, rimpicciolito finche' sta dentro `max` px.
+export function disposizioneFine({ W, max, record, stelle, larghezza, dim = 32 }) {
+  const voci = [];
+  if (record != null) voci.push({ tipo: 'coppa', str: String(record) });
+  if (stelle != null) voci.push({ tipo: 'stella', str: String(stelle) });
+  const misura = (dm) => { // dm = dimensione del testo; l'icona e' un po' piu' grande
+    let tot = 0;
+    const m = voci.map((v) => { const ic = dm * 1.2, gap = dm * 0.3, tw = larghezza(v.str, dm); const w = ic + gap + tw; tot += w; return { ic, gap, tw, w }; });
+    tot += Math.max(0, voci.length - 1) * dm * 0.9;
+    return { m, tot };
+  };
+  let dm = dim, r = misura(dm);
+  if (r.tot > max) { dm = Math.max(8, dim * max / r.tot); r = misura(dm); }
+  let x = W / 2 - r.tot / 2;
+  const x0 = x;
+  const out = voci.map((v, i) => {
+    const q = r.m[i];
+    const o = { tipo: v.tipo, icona: { cx: x + q.ic / 2, s: q.ic }, testo: { x: x + q.ic + q.gap, w: q.tw, str: v.str } };
+    x += q.w + dm * 0.9;
+    return o;
+  });
+  return { dim: dm, x0, x1: x0 + r.tot, voci: out };
+}
+
+// ---------- Home: sprite decorativi che non coprono i bottoni (pura) ----------
+// ins = margini sicuri; bottoni = rettangoli {x,y,w,h}; prop(nome) = larghezza/altezza dello sprite.
+// Ritorna [{ nome, x, fondo, w, h }] (x = centro, fondo = piedi): rimpicciolisce lo sprite finche' non tocca nessun bottone; se non ci sta lo omette.
+export function decorazioniHome({ W, H, ins, bottoni, prop, margine = 6 }) {
+  const out = [];
+  const h0 = Math.min(H * 0.26, 230);
+  const fondo = H - 10 - ins.b * 0.5;
+  for (const nome of ['a', 'b']) {
+    for (let h = h0; h >= 56; h *= 0.92) {
+      const w = h * prop(nome);
+      const x = nome === 'a' ? ins.l + w * 0.6 + 6 : W - ins.r - w * 0.6 - 6;
+      const r = { x: x - w / 2, y: fondo - h, w, h };
+      const tocca = bottoni.some((b) => r.x < b.x + b.w + margine && r.x + r.w > b.x - margine && r.y < b.y + b.h + margine && r.y + r.h > b.y - margine);
+      if (!tocca) { out.push({ nome, x, fondo, w, h }); break; }
+    }
+  }
+  return out;
+}
+
+// ---------- marionetta: la corsa muove le gambe tagliando il disegno (che non si ridisegna) ----------
+// Valori ricavati dall'alpha dei PNG con `node strumenti/fianchi.mjs` (pixel dei PNG a 600+bordo di altezza):
+//  w,h       dimensioni del PNG;  fianchi  riga dove la sagoma si divide in due gambe (il busto sta sopra)
+//  split     x del taglio fra le gambe (cade nel vuoto trasparente);  pivSx/pivDx  x dei perni delle anche (a riga `fianchi`)
+export const FIANCHI = {
+  a: { w: 409, h: 632, fianchi: 522, split: 205, pivSx: 132, pivDx: 279 },
+  b: { w: 386, h: 632, fianchi: 498, split: 174, pivSx: 127, pivDx: 232 },
+  cattivo: { w: 411, h: 632, fianchi: 503, split: 192, pivSx: 145, pivDx: 245 },
+};
+export const SOVRAPPOSIZIONE = 8; // righe della gamba sopra i fianchi, nascoste dal busto, per non lasciare fessure
+export const AMPIEZZA_CORSA = { min: 0.38, max: 0.48 }; // rad (22-28 gradi): oscillazione delle gambe, cresce con la velocita'
+export const POSA_ARIA = { davanti: -0.55, dietro: 0.35 }; // gambe raccolte in salto (rad)
+
+const lim = (v, a, b) => Math.min(Math.max(v, a), b);
+// Frequenza dei passi (rad/s) in funzione della velocita' di corsa: cresce con la velocita'.
+export function frequenzaCorsa(velocita) { return lim(8 + velocita * 0.025, 10, 20); }
+// Posa a un dato istante. fase = angolo del passo (si integra: fase += dt * frequenzaCorsa(v)).
+//  stato { aria, vy, velocita, dir }  dir = 1 normale, -1 se il disegno e' specchiato (gli angoli si invertono)
+//  Ritorna { angSx, angDx (rad, perni dei fianchi; negativo = avanti), rimbalzo (frazione dell'altezza, verso l'alto), inclina (rad, busto in avanti) }
+export function poseCorsa(fase, stato) {
+  const { aria = false, vy = 0, velocita = 235, dir = 1 } = stato || {};
+  if (aria) {
+    const v = lim(vy / 1000, -1, 1) * 0.08; // in salita le gambe si raccolgono un po' di piu'
+    return { angSx: (POSA_ARIA.davanti - v) * dir, angDx: (POSA_ARIA.dietro - v) * dir, rimbalzo: 0, inclina: 0.04 * dir };
+  }
+  const amp = lim(AMPIEZZA_CORSA.min + (velocita - 235) / 245 * (AMPIEZZA_CORSA.max - AMPIEZZA_CORSA.min), AMPIEZZA_CORSA.min, AMPIEZZA_CORSA.max);
+  const sn = Math.sin(fase);
+  return { angSx: -amp * sn * dir, angDx: amp * sn * dir, rimbalzo: Math.abs(Math.cos(fase)) * 0.018, inclina: (0.07 + 0.02 * Math.cos(fase * 2)) * dir };
+}
+
 export function creaCorsa(d) {
   const { ctx, audio, icone, spriteOggetti, disegnaSprite, rrect, pennello, tratto, percorsoStella, testo, limita, proporzione, fx } = d;
   let st = null;
   let personaggio = 'a';
   let anim = 0; // tempo per le animazioni (si ferma in pausa)
+  let fasePg = 0, faseCattivo = 0; // fasi dei passi (integrate: la frequenza segue la velocita')
   let gapVis = 0; // posizione "morbida" del cattivo
   let giroT = 99; // tempo dall'ultimo doppio salto (per la capriola)
   let fineT = 0;
@@ -25,7 +101,7 @@ export function creaCorsa(d) {
     const { W, s } = misure();
     personaggio = pers;
     st = C.creaStatoCorsa({ livello, w: W / s });
-    anim = 0; gapVis = st.gap; giroT = 99; fineT = 0;
+    anim = 0; fasePg = 0; faseCattivo = 0; gapVis = st.gap; giroT = 99; fineT = 0;
   }
   function ferma() { st = null; }
   function ridimensiona() {
@@ -86,6 +162,8 @@ export function creaCorsa(d) {
   function aggiorna(dt, rng) {
     if (!st) return;
     anim += dt;
+    const fr = frequenzaCorsa(st.velocita);
+    fasePg += dt * fr; faseCattivo += dt * fr * (st.finita ? 0.5 : 1);
     giroT += dt;
     eventi(C.aggiorna(st, dt, rng));
     gapVis += (st.gap - gapVis) * Math.min(1, dt * 6);
@@ -211,16 +289,52 @@ export function creaCorsa(d) {
     }
     return carica;
   }
+  // Disegna lo sprite "a marionetta": gambe (sotto i fianchi) ruotate attorno ai perni, busto sopra con rimbalzo e inclinazione.
+  // Se l'immagine non e' pronta (segnaposto) ricade su disegnaSprite, come prima.
+  function disegnaMarionetta(nome, x, fondo, w, h, o, pose) {
+    const v = d.immagine ? d.immagine(nome) : null;
+    const T = FIANCHI[nome];
+    if (!T || !v || v.stato !== 'ok' || !v.img) { disegnaSprite(nome, x, fondo, w, h, o); return; }
+    const img = v.img;
+    const iw = img.naturalWidth || img.width || T.w, ih = img.naturalHeight || img.height || T.h;
+    const kx = iw / T.w, ky = ih / T.h; // se il PNG ha altre dimensioni la tabella si scala
+    const dw = w / T.w, dh = h / T.h; // da pixel della tabella a pixel disegnati
+    const hy = -h + T.fianchi * dh; // riga dei fianchi (coordinate locali)
+    const ov = SOVRAPPOSIZIONE;
+    ctx.save();
+    ctx.translate(x, fondo);
+    if (o.rot) ctx.rotate(o.rot);
+    ctx.scale(o.sx || 1, o.sy || 1);
+    ctx.translate(0, -pose.rimbalzo * h);
+    const gambe = [[0, T.split, T.pivSx, pose.angSx], [T.split, T.w, T.pivDx, pose.angDx]];
+    for (const [x0, x1, piv, ang] of gambe) {
+      ctx.save();
+      ctx.translate(-w / 2 + piv * dw, hy);
+      ctx.rotate(ang);
+      ctx.drawImage(img, x0 * kx, (T.fianchi - ov) * ky, (x1 - x0) * kx, (T.h - T.fianchi + ov) * ky,
+        (x0 - piv) * dw, -ov * dh, (x1 - x0) * dw, (T.h - T.fianchi + ov) * dh);
+      ctx.restore();
+    }
+    ctx.save(); // busto: sopra le gambe, inclinato attorno al centro dei fianchi
+    ctx.translate(-w / 2 + T.split * dw, hy);
+    ctx.rotate(pose.inclina);
+    ctx.drawImage(img, 0, 0, iw, T.fianchi * ky, -T.split * dw, -T.fianchi * dh, w, T.fianchi * dh);
+    ctx.restore();
+    ctx.restore();
+  }
   function disegnaCattivo() {
     const { x, cw } = posCattivo();
     const carica = caricaAttuale();
     const corre = st.finita ? 6 : 11;
     const sq = Math.sin(carica * Math.PI * 0.9);
-    const su = Math.abs(Math.sin(anim * corre)) * 14;
+    const v = d.immagine ? d.immagine('cattivo') : null;
+    const marionetta = !!(v && v.stato === 'ok' && v.img);
+    const su = marionetta ? 0 : Math.abs(Math.sin(anim * corre)) * 14; // con la marionetta il rimbalzo e' nella posa
     const inclina = 0.16 + Math.sin(anim * corre) * 0.05;
-    disegnaSprite('cattivo', x, C.TERRA_Y - su, cw, ALTEZZA_CATTIVO, {
+    const pose = poseCorsa(faseCattivo, { velocita: st.velocita, dir: 1 });
+    disegnaMarionetta('cattivo', x, C.TERRA_Y - su, cw, ALTEZZA_CATTIVO, {
       rot: inclina, sx: 1 + 0.25 * sq, sy: 1 - 0.3 * sq,
-    });
+    }, pose);
     ctx.fillStyle = 'rgba(0,0,0,0.16)';
     ctx.beginPath(); ctx.ellipse(x, C.TERRA_Y + 4, cw * 0.4, 10, 0, 0, 6.2832); ctx.fill();
     if (carica > 0) {
@@ -253,7 +367,10 @@ export function creaCorsa(d) {
       sx = 1; sy = 1 + Math.sin(t * 26) * 0.025;
     }
     if (st.invuln > 0 && Math.floor(t * 14) % 2 === 1) ctx.globalAlpha = 0.4;
-    disegnaSprite(personaggio, p.x + tx, C.TERRA_Y - p.y - su, w, h, { rot, sx, sy });
+    const vp = d.immagine ? d.immagine(personaggio) : null;
+    const pose = poseCorsa(fasePg, { aria: p.aria, vy: p.vy, velocita: st.velocita, dir: 1 });
+    if (!p.aria && vp && vp.stato === 'ok' && vp.img) { su = 0; rot = 0; } // rimbalzo e inclinazione sono nella posa (busto)
+    disegnaMarionetta(personaggio, p.x + tx, C.TERRA_Y - p.y - su, w, h, { rot, sx, sy }, pose);
     ctx.globalAlpha = 1;
     // smorfia: stelline che girano sopra la testa
     if (st.smorfia > 0) {
