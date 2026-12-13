@@ -2,6 +2,7 @@
 // Le regole stanno in logica.js (pure, senza DOM). Qui si usa solo cio' che arriva
 // dall'ambiente: avvia({ window, document, canvas, ... }).
 import * as L from './logica.js';
+import { creaCorsa } from './corsa.js';
 
 const PREFISSO = 'acchiappa-tutto:';
 const CONTORNO = '#3b2a4d';
@@ -37,12 +38,15 @@ export function avvia(amb) {
   // ---------- stato generale ----------
   let W = 360, H = 640, dpr = 1;
   let ins = { t: 0, r: 0, b: 0, l: 0 };
-  let schermata = 'home'; // home | scelta | partita | fine
+  let schermata = 'home'; // home | scelta | livello | partita | fine
+  let gioco = 'acchiappa'; // acchiappa | corsa (Scappa!)
   let modalita = 'facile';
+  let livelloCorsa = 'facile';
   let personaggio = 'a';
   let partita = null;
   let pausa = false;
   let record = parseInt(leggi('record'), 10) || 0;
+  let recordCorsa = parseInt(leggi('record-scappa'), 10) || 0; // chiave separata: acchiappa-tutto:record-scappa
   let fine = null;
   let fineTimer = 0;
   let tempo = 0;
@@ -132,6 +136,7 @@ export function avvia(amb) {
         nota(180, 0.05, 0.3, 'square', 0.14, 60);
       },
       lancio: () => nota(220, 0, 0.18, 'sine', 0.18, 330),
+      salto: (doppio) => (doppio ? nota(520, 0, 0.16, 'triangle', 0.26, 980) : nota(330, 0, 0.14, 'sine', 0.26, 640)),
       festa: () => [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => nota(f, i * 0.09, 0.22, 'triangle', 0.3)),
       fuga: () => {
         [392, 523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => nota(f, i * 0.09, 0.28, 'triangle', 0.3));
@@ -384,6 +389,12 @@ export function avvia(amb) {
       percorsoCuore(c, x, y, s * 0.4);
       pennello(c, pieno ? '#ff5c8a' : 'rgba(255,255,255,0.45)', s * 0.07);
     },
+    bandiera(c, x, y, s) {
+      c.strokeStyle = CONTORNO; c.lineWidth = s * 0.1; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(x - s * 0.3, y + s * 0.42); c.lineTo(x - s * 0.3, y - s * 0.42); c.stroke();
+      c.beginPath(); c.moveTo(x - s * 0.3, y - s * 0.42); c.lineTo(x + s * 0.36, y - s * 0.22); c.lineTo(x - s * 0.3, y - s * 0.02); c.closePath();
+      pennello(c, '#ff5c8a', s * 0.07);
+    },
     coppa(c, x, y, s) {
       c.strokeStyle = CONTORNO; c.lineWidth = s * 0.06; c.lineJoin = 'round';
       for (const dx of [-1, 1]) { c.beginPath(); c.arc(x + dx * s * 0.28, y - s * 0.12, s * 0.16, 0, 6.2832); c.stroke(); }
@@ -406,23 +417,44 @@ export function avvia(amb) {
 
   // ---------- layout (zone di tocco: bottoni sempre >= 64 px) ----------
   const misura = () => limita(Math.min(W, H) * 0.1, 64, 92);
+
+  // ---------- Scappa!: disegno e input in corsa.js, regole in logica-corsa.js ----------
+  const corsa = creaCorsa({
+    ctx, audio, icone, spriteOggetti, disegnaSprite, rrect, pennello, tratto, percorsoStella, testo, limita, proporzione,
+    dim: () => ({ W, H, s: H / L.ALTEZZA, S: misura(), ins }),
+    fx: {
+      scintille: (x, y, n, col) => scintille(x, y, n, col),
+      coriandoli: (x, y, n, larg) => coriandoli(x, y, n, larg),
+      rimbalza: () => { rimbalzo = 0.4; },
+      festa: () => { festaT = 1.2; },
+      scuoti: (forte) => { trema = 0.6; if (forte) lampo = 0.25; },
+      trema: () => trema,
+      lampo: () => lampo,
+      festaT: () => festaT,
+      disegnaParticelle: () => disegnaParticelle(),
+    },
+  });
   function layout() {
     const S = misura();
     const out = {};
     const verticale = H >= W;
     if (schermata === 'home') {
       out.audio = { x: W - ins.r - 12 - S, y: ins.t + 12, w: S, h: S };
-      let bw, bh, fx, fy, sx, sy;
+      let bw, bh;
+      const r = [];
       if (verticale) {
-        bw = Math.min(W * 0.82, 440); bh = limita(H * 0.19, 130, 230);
-        fx = (W - bw) / 2; fy = H * 0.33; sx = fx; sy = fy + bh + Math.max(18, H * 0.025);
+        bw = Math.min(W * 0.82, 440);
+        const gap = Math.max(14, H * 0.02);
+        bh = limita(H * 0.16, 100, 200);
+        const y0 = Math.min(H * 0.27, H - 16 - ins.b - (3 * bh + 2 * gap));
+        for (let i = 0; i < 3; i++) r.push({ x: (W - bw) / 2, y: y0 + i * (bh + gap), w: bw, h: bh });
       } else {
-        bw = Math.min(W * 0.34, 360); bh = limita(H * 0.46, 130, 300);
-        const gap = Math.max(24, W * 0.04);
-        fx = (W - 2 * bw - gap) / 2; fy = H * 0.36; sx = fx + bw + gap; sy = fy;
+        bw = Math.min(W * 0.27, 300); bh = limita(H * 0.46, 130, 300);
+        const gap = Math.max(20, W * 0.03);
+        const x0 = (W - 3 * bw - 2 * gap) / 2;
+        for (let i = 0; i < 3; i++) r.push({ x: x0 + i * (bw + gap), y: H * 0.36, w: bw, h: bh });
       }
-      out.facile = { x: fx, y: fy, w: bw, h: bh };
-      out.sfida = { x: sx, y: sy, w: bw, h: bh };
+      [out.facile, out.sfida, out.scappa] = r;
     } else if (schermata === 'scelta') {
       out.casa = { x: ins.l + 12, y: ins.t + 12, w: S, h: S };
       const y0 = ins.t + S + 24, hh = H - y0 - ins.b - 20;
@@ -436,6 +468,19 @@ export function avvia(amb) {
         out.pa = { x: W / 2 - gap / 2 - cw, y: yy + S + 12, w: cw, h: Math.max(100, H - yy - S - 12 - ins.b - 16) };
         out.pb = { x: W / 2 + gap / 2, y: yy + S + 12, w: cw, h: out.pa.h };
         void ch;
+      }
+    } else if (schermata === 'livello') {
+      out.casa = { x: ins.l + 12, y: ins.t + 12, w: S, h: S };
+      const y0 = ins.t + S + 24, hh = H - y0 - ins.b - 20;
+      if (verticale) {
+        const cw = Math.min(W * 0.8, 440), ch = Math.max(100, (hh - 20) / 2);
+        out.corsaFacile = { x: (W - cw) / 2, y: y0, w: cw, h: ch };
+        out.corsaSfida = { x: (W - cw) / 2, y: y0 + ch + 20, w: cw, h: ch };
+      } else {
+        const gap = 24, cw = Math.min((W - gap - 60) / 2, 480);
+        const yy = ins.t + 12 + S + 12, ch = Math.max(100, H - yy - ins.b - 16);
+        out.corsaFacile = { x: W / 2 - gap / 2 - cw, y: yy, w: cw, h: ch };
+        out.corsaSfida = { x: W / 2 + gap / 2, y: yy, w: cw, h: ch };
       }
     } else if (schermata === 'partita') {
       out.casa = { x: ins.l + 12, y: ins.t + 12, w: S, h: S };
@@ -482,8 +527,16 @@ export function avvia(amb) {
     pausa = false; fine = null; fineTimer = 0; puntatore = null;
     schermata = 'partita';
   }
+  function iniziaCorsa(livello) {
+    livelloCorsa = livello;
+    corsa.inizia(livello, personaggio);
+    partita = null;
+    particelle = []; trema = 0; rimbalzo = 0; lampo = 0; festaT = 0;
+    pausa = false; fine = null; fineTimer = 0; puntatore = null;
+    schermata = 'partita';
+  }
   function vaiACasa() {
-    schermata = 'home'; partita = null; pausa = false; fine = null; particelle = []; puntatore = null;
+    schermata = 'home'; partita = null; corsa.ferma(); pausa = false; fine = null; particelle = []; puntatore = null;
   }
   function coriandoli(x, y, n, larghezza) {
     for (let i = 0; i < n; i++) {
@@ -553,14 +606,19 @@ export function avvia(amb) {
     audio.suona('click');
     switch (id) {
       case 'audio': audio.imposta(!audio.attivo); break;
-      case 'facile': modalita = 'facile'; schermata = 'scelta'; break;
-      case 'sfida': modalita = 'sfida'; schermata = 'scelta'; break;
-      case 'pa': personaggio = 'a'; iniziaPartita(modalita); break;
-      case 'pb': personaggio = 'b'; iniziaPartita(modalita); break;
+      case 'facile': gioco = 'acchiappa'; modalita = 'facile'; schermata = 'scelta'; break;
+      case 'sfida': gioco = 'acchiappa'; modalita = 'sfida'; schermata = 'scelta'; break;
+      case 'scappa': gioco = 'corsa'; schermata = 'scelta'; break;
+      case 'pa': case 'pb':
+        personaggio = id === 'pa' ? 'a' : 'b';
+        if (gioco === 'corsa') schermata = 'livello'; else iniziaPartita(modalita);
+        break;
+      case 'corsaFacile': iniziaCorsa('facile'); break;
+      case 'corsaSfida': iniziaCorsa('sfida'); break;
       case 'casa': case 'casaPausa': case 'casaFine': vaiACasa(); break;
       case 'pausa': pausa = true; break;
       case 'continua': pausa = false; break;
-      case 'rigioca': iniziaPartita(modalita); break;
+      case 'rigioca': if (gioco === 'corsa') iniziaCorsa(livelloCorsa); else iniziaPartita(modalita); break;
       default: break;
     }
   }
@@ -569,7 +627,10 @@ export function avvia(amb) {
     audio.sblocca();
     const b = trovaBottone(x, y);
     if (b) { eseguiBottone(b); return; } // il puntatore resta "nessuno": ignorato fino al rilascio
-    if (schermata === 'partita' && !pausa && puntatore == null) { puntatore = id; mira(x); }
+    if (schermata === 'partita' && !pausa) {
+      if (gioco === 'corsa') corsa.tocco(); // ogni tocco = un salto (il secondo in aria e' il doppio salto)
+      else if (puntatore == null) { puntatore = id; mira(x); }
+    }
   }
   function muovi(id, x) { if (id === puntatore) mira(x); }
   function su(id) { audio.sblocca(); if (id === puntatore) puntatore = null; }
@@ -614,7 +675,8 @@ export function avvia(amb) {
   }
 
   function pausaAutomatica() {
-    if (schermata === 'partita' && partita && !partita.finita) pausa = true;
+    if (schermata === 'partita' && gioco === 'corsa' && corsa.stato() && !corsa.finita) pausa = true;
+    else if (schermata === 'partita' && partita && !partita.finita) pausa = true;
     audio.sospendi();
   }
 
@@ -642,6 +704,7 @@ export function avvia(amb) {
       const [mb, ma] = margini();
       L.ridimensiona(partita, W / scala(), mb, ma);
     }
+    corsa.ridimensiona();
   }
 
   // ---------- disegno ----------
@@ -723,6 +786,19 @@ export function avvia(amb) {
     disegnaHud();
   }
 
+  function disegnaPartitaCorsa() {
+    corsa.disegna();
+    const l = layout();
+    bottone(ctx, l.casa, '#4da6ff', 'casa');
+    if (l.pausa) bottone(ctx, l.pausa, '#ffb23c', 'pausa');
+    corsa.disegnaHud();
+    if (pausa) {
+      ctx.fillStyle = 'rgba(30, 20, 60, 0.55)'; ctx.fillRect(0, 0, W, H);
+      bottone(ctx, l.continua, '#5bd16a', 'play');
+      bottone(ctx, l.casaPausa, '#4da6ff', 'casa');
+    }
+  }
+
   function disegnaHud() {
     const st = partita, l = layout(), S = misura();
     bottone(ctx, l.casa, '#4da6ff', 'casa');
@@ -791,7 +867,33 @@ export function avvia(amb) {
     icone.stella(ctx, l.sfida.x + l.sfida.w / 2, l.sfida.y + l.sfida.h * 0.4, Math.min(l.sfida.w, l.sfida.h) * 0.62);
     icone.coppa(ctx, l.sfida.x + l.sfida.w / 2 - l.sfida.h * 0.16, l.sfida.y + l.sfida.h * 0.84, l.sfida.h * 0.26);
     testo(ctx, String(record), l.sfida.x + l.sfida.w / 2 + l.sfida.h * 0.0, l.sfida.y + l.sfida.h * 0.84, l.sfida.h * 0.2, '#fff', 'left');
+    // Scappa!: il cattivo insegue la protagonista (si capisce dal disegno, niente testo)
+    const sc = l.scappa;
+    bottone(ctx, sc, '#b48cff', null);
+    const hs = Math.min(sc.h * 0.74, sc.w * 0.5);
+    const piedi = sc.y + sc.h * 0.9;
+    const rimb = Math.abs(Math.sin(tempo * 9)) * hs * 0.05;
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = Math.max(3, hs * 0.04); ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const ly = piedi - hs * (0.25 + i * 0.22), lx = sc.x + sc.w * 0.5 - hs * 0.9 - ((tempo * 60 + i * 17) % 20);
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx - hs * 0.22, ly); ctx.stroke();
+    }
+    disegnaSprite('cattivo', sc.x + sc.w * 0.5 - hs * 0.42, piedi - rimb, hs * 0.8 * proporzione('cattivo'), hs * 0.8, { rot: 0.15 });
+    disegnaSprite('a', sc.x + sc.w * 0.5 + hs * 0.35, piedi - rimb * 1.4, hs * proporzione('a'), hs, { rot: Math.sin(tempo * 9) * 0.04 });
     bottone(ctx, l.audio, '#8e7cc3', 'audio', audio.attivo);
+  }
+
+  function disegnaLivello() {
+    disegnaSfondo();
+    const l = layout();
+    bottone(ctx, l.casa, '#4da6ff', 'casa');
+    const f = l.corsaFacile, c = l.corsaSfida;
+    bottone(ctx, f, '#5bd16a', null);
+    icone.arcobaleno(ctx, f.x + f.w / 2, f.y + f.h * 0.45, Math.min(f.w, f.h) * 0.85);
+    bottone(ctx, c, '#ff7a59', null);
+    icone.stella(ctx, c.x + c.w / 2, c.y + c.h * 0.4, Math.min(c.w, c.h) * 0.62);
+    icone.coppa(ctx, c.x + c.w / 2 - c.h * 0.16, c.y + c.h * 0.84, c.h * 0.26);
+    testo(ctx, String(recordCorsa), c.x + c.w / 2, c.y + c.h * 0.84, c.h * 0.2, '#fff', 'left');
   }
 
   function disegnaScelta() {
@@ -829,6 +931,11 @@ export function avvia(amb) {
       icone.coppa(ctx, W / 2 - 34, l.rigioca.y - 20, 38);
       testo(ctx, String(fine.record), W / 2 + 4, l.rigioca.y - 18, 32, '#fff', 'left');
     }
+    if (fine && fine.stelle != null) {
+      const sx = fine.nuovo ? W / 2 - 20 : W / 2 + 120;
+      icone.stella(ctx, sx, l.rigioca.y - 20, 40);
+      testo(ctx, String(fine.stelle), sx + 26, l.rigioca.y - 18, 32, '#ffe27a', 'left');
+    }
     bottone(ctx, l.rigioca, '#5bd16a', 'rigioca');
     bottone(ctx, l.casaFine, '#4da6ff', 'casa');
     ctx.save(); ctx.scale(scala(), scala()); disegnaParticelle(); ctx.restore();
@@ -839,7 +946,8 @@ export function avvia(amb) {
     ctx.clearRect(0, 0, W, H);
     if (schermata === 'home') disegnaHome();
     else if (schermata === 'scelta') disegnaScelta();
-    else if (schermata === 'partita') { disegnaSfondo(); disegnaPartita(); }
+    else if (schermata === 'livello') disegnaLivello();
+    else if (schermata === 'partita') { if (gioco === 'corsa') disegnaPartitaCorsa(); else { disegnaSfondo(); disegnaPartita(); } }
     else if (schermata === 'fine') disegnaFine();
   }
 
@@ -854,13 +962,30 @@ export function avvia(amb) {
     fine = { punteggio: partita.punteggio, nuovo: r.nuovo, record: r.record, comboMax: partita.comboMax };
     schermata = 'fine'; pausa = false; puntatore = null;
   }
+  function terminaCorsa() {
+    const stc = corsa.stato();
+    const r = L.aggiornaRecord(recordCorsa, stc.metri);
+    if (r.nuovo && stc.cfg.id === 'sfida') {
+      recordCorsa = r.record; scrivi('record-scappa', recordCorsa);
+      coriandoli(stc.w / 2, 200, 120, stc.w);
+      audio.suona('fuga');
+    }
+    fine = { punteggio: stc.metri, nuovo: r.nuovo && stc.cfg.id === 'sfida', record: r.record, stelle: stc.stelle };
+    schermata = 'fine'; pausa = false; puntatore = null;
+  }
   function aggiornaScena(dt) {
     tempo += dt;
     if (trema > 0) trema = Math.max(0, trema - dt);
     if (rimbalzo > 0) rimbalzo = Math.max(0, rimbalzo - dt);
     if (lampo > 0) lampo = Math.max(0, lampo - dt);
     if (festaT > 0) festaT = Math.max(0, festaT - dt);
-    if (schermata === 'partita' && partita && !pausa) {
+    if (schermata === 'partita' && gioco === 'corsa' && corsa.stato() && !pausa) {
+      corsa.aggiorna(dt, rng);
+      if (corsa.finita) {
+        fineTimer += dt;
+        if (fineTimer > 1.3) terminaCorsa();
+      }
+    } else if (schermata === 'partita' && partita && !pausa) {
       if (!partita.finita) {
         gestisciEventi(L.aggiorna(partita, dt, rng));
         if (partita.finita) fineTimer = 0;
@@ -907,7 +1032,10 @@ export function avvia(amb) {
 
   // Interfaccia per i test.
   return {
-    stato: () => ({ schermata, modalita, personaggio, pausa, partita, fine, record, particelle: particelle.length, audioAttivo: audio.attivo }),
+    stato: () => ({
+      schermata, gioco, modalita, livelloCorsa, personaggio, pausa, partita, corsa: corsa.stato(), posCattivo: (gap) => corsa.posCattivo(gap), fine, record, recordCorsa,
+      particelle: particelle.length, audioAttivo: audio.attivo,
+    }),
     bottoni: () => layout(),
     ridimensiona: ridimensionaTutto,
   };

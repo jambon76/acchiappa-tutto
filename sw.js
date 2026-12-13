@@ -1,6 +1,6 @@
 // Service worker: cache-first con fallback alla rete.
 // Quando cambi un file del gioco, incrementa VERSIONE (vedi README).
-const VERSIONE = 'v1';
+const VERSIONE = 'v2';
 const CACHE = 'acchiappa-tutto-' + VERSIONE;
 
 const ESSENZIALI = [
@@ -9,6 +9,8 @@ const ESSENZIALI = [
   './stile.css',
   './gioco.js',
   './logica.js',
+  './logica-corsa.js',
+  './corsa.js',
   './manifest.webmanifest',
 ];
 // Le immagini sono in cache "se ci sono": se una manca il gioco usa i segnaposto.
@@ -24,8 +26,9 @@ const IMMAGINI = [
 self.addEventListener('install', (evento) => {
   evento.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    await cache.addAll(ESSENZIALI);
-    await Promise.allSettled(IMMAGINI.map((u) => cache.add(u)));
+    // cache:'reload' salta la cache HTTP del browser: si scaricano sempre i file nuovi dalla rete
+    await cache.addAll(ESSENZIALI.map((u) => new Request(u, { cache: 'reload' })));
+    await Promise.allSettled(IMMAGINI.map((u) => cache.add(new Request(u, { cache: 'reload' }))));
     await self.skipWaiting();
   })());
 });

@@ -52,7 +52,8 @@ function creaAmbiente({ immagini = 'ok', pointer = true, larghezza = 820, altezz
   class Img {
     set src(v) {
       this._src = v;
-      this.naturalWidth = 300; this.naturalHeight = 600;
+      // misure vere dei PNG (cattivo 411x632, personaggi ~400x632)
+      this.naturalWidth = /cattivo/.test(v) ? 411 : 409; this.naturalHeight = 632;
       queueMicrotask(() => (immagini === 'ok' ? this.onload && this.onload() : this.onerror && this.onerror()));
     }
   }
@@ -197,4 +198,187 @@ test('audio on/off salvato', () => {
   tocca(env, 'audio');
   assert.equal(env.mem.get('acchiappa-tutto:audio'), '0');
   assert.equal(env.api.stato().audioAttivo, false);
+});
+
+// ---------- Scappa! ----------
+function vaiAllaCorsa(env, livello, pointer = true) {
+  tocca(env, 'scappa', pointer);
+  assert.equal(env.api.stato().schermata, 'scelta');
+  tocca(env, 'pa', pointer);
+  assert.equal(env.api.stato().schermata, 'livello');
+  tocca(env, livello === 'facile' ? 'corsaFacile' : 'corsaSfida', pointer);
+  assert.equal(env.api.stato().schermata, 'partita');
+  assert.equal(env.api.stato().gioco, 'corsa');
+}
+
+function corsaTocco(env, x, y, id = 5) {
+  env.canvas.emetti('pointerdown', { pointerId: id, clientX: x, clientY: y });
+  env.canvas.emetti('pointerup', { pointerId: id, clientX: x, clientY: y });
+}
+
+// Tocchi casuali (deterministici) per `secondi`; si ferma se la schermata cambia.
+function corsaCasuale(env, secondi, seme, prob = 0.06) {
+  const r = creaRng(seme);
+  const n = Math.round(secondi * 60);
+  let rigiocate = 0;
+  for (let i = 0; i < n; i++) {
+    if (env.api.stato().schermata === 'fine') { tocca(env, 'rigioca'); rigiocate++; continue; } // riparte e continua fino ai secondi richiesti
+    if (r() < prob) corsaTocco(env, 300 + r() * 300, 500 + r() * 400);
+    env.frame();
+  }
+}
+
+test('Home: tre bottoni grandi, dentro lo schermo e senza sovrapposizioni', () => {
+  for (const [larghezza, altezza] of [[375, 667], [667, 375], [1024, 768], [820, 1180], [768, 1024]]) {
+    const env = sessione({ larghezza, altezza });
+    const l = env.api.bottoni();
+    const nomi = ['facile', 'sfida', 'scappa', 'audio'];
+    for (const n of nomi) {
+      const r = l[n];
+      assert.ok(r, `${n} mancante a ${larghezza}x${altezza}`);
+      assert.ok(r.w >= 64 && r.h >= 64, `${n} troppo piccolo a ${larghezza}x${altezza}`);
+      assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= larghezza && r.y + r.h <= altezza, `${n} fuori schermo a ${larghezza}x${altezza}`);
+    }
+    for (let i = 0; i < nomi.length; i++) {
+      for (let j = i + 1; j < nomi.length; j++) {
+        const a = l[nomi[i]], b = l[nomi[j]];
+        const sovrapposti = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+        assert.equal(sovrapposti, false, `${nomi[i]} e ${nomi[j]} si sovrappongono a ${larghezza}x${altezza}`);
+      }
+    }
+  }
+});
+
+test('Scappa: il tocco che avvia la corsa non e un salto', () => {
+  const env = sessione({});
+  vaiAllaCorsa(env, 'facile');
+  const c0 = env.api.stato().corsa;
+  assert.equal(c0.pg.aria, false);
+  // secondo tocco subito dopo, nello stesso punto del bottone appena premuto
+  const b = { x: 410, y: 700 };
+  corsaTocco(env, b.x, b.y);
+  env.frame();
+  const c1 = env.api.stato().corsa;
+  assert.ok(c1.t < 0.3, 'siamo ancora nei 300 ms iniziali');
+  assert.equal(c1.pg.aria, false, 'nessun salto nei primi 300 ms');
+  assert.equal(c1.pg.y, 0);
+  for (let i = 0; i < 30; i++) env.frame(); // > 300 ms
+  corsaTocco(env, b.x, b.y);
+  env.frame();
+  assert.equal(env.api.stato().corsa.pg.aria, true, 'dopo 300 ms il tocco fa saltare');
+});
+
+test('Scappa Facile: 2 minuti di tocchi casuali, nessuna eccezione, non finisce mai', () => {
+  const env = sessione({});
+  vaiAllaCorsa(env, 'facile');
+  corsaCasuale(env, 120, 21);
+  const s = env.api.stato();
+  assert.equal(s.schermata, 'partita', 'Facile non arriva alla schermata finale');
+  assert.equal(s.corsa.finita, false);
+  assert.equal(s.corsa.vite, null);
+  assert.ok(s.corsa.gap > 0, 'il cattivo non la prende');
+  assert.ok(s.corsa.metri > 100, 'ha percorso strada: ' + s.corsa.metri);
+  tocca(env, 'casa');
+  assert.equal(env.api.stato().schermata, 'home');
+  assert.equal(env.api.stato().corsa, null);
+});
+
+test('Scappa Facile: anche senza mai saltare non finisce', () => {
+  const env = sessione({});
+  vaiAllaCorsa(env, 'facile');
+  for (let i = 0; i < 120 * 60; i++) env.frame();
+  const s = env.api.stato();
+  assert.equal(s.schermata, 'partita');
+  assert.equal(s.corsa.finita, false);
+  assert.ok(s.corsa.colpi > 0, 'qualche inciampo c\'e stato');
+});
+
+test('Scappa Sfida: 2 minuti di tocchi casuali senza eccezioni, record separato', () => {
+  const env = sessione({});
+  env.mem.set('acchiappa-tutto:record', '77');
+  vaiAllaCorsa(env, 'sfida');
+  corsaCasuale(env, 120, 33);
+  assert.ok(['partita', 'fine'].includes(env.api.stato().schermata));
+  assert.equal(env.mem.get('acchiappa-tutto:record'), '77', 'il record di Acchiappa tutto non cambia');
+});
+
+test('Scappa Sfida: senza saltare finisce, salva il record a parte, rigioca e casa', () => {
+  const env = sessione({});
+  env.mem.set('acchiappa-tutto:record', '77');
+  vaiAllaCorsa(env, 'sfida');
+  for (let i = 0; i < 300 * 60 && env.api.stato().schermata === 'partita'; i++) env.frame();
+  const s = env.api.stato();
+  assert.equal(s.schermata, 'fine', 'game over raggiunto');
+  assert.equal(s.gioco, 'corsa');
+  assert.ok(s.fine.punteggio > 0, 'metri > 0');
+  assert.equal(s.fine.nuovo, true);
+  assert.equal(env.mem.get('acchiappa-tutto:record-scappa'), String(s.fine.punteggio));
+  assert.equal(env.mem.get('acchiappa-tutto:record'), '77', 'chiave "record" intatta');
+  tocca(env, 'rigioca');
+  assert.equal(env.api.stato().schermata, 'partita');
+  assert.equal(env.api.stato().gioco, 'corsa');
+  assert.equal(env.api.stato().corsa.vite, 3);
+  tocca(env, 'casa');
+  assert.equal(env.api.stato().schermata, 'home');
+  // Acchiappa tutto funziona ancora dopo la corsa
+  tocca(env, 'facile');
+  tocca(env, 'pb');
+  assert.equal(env.api.stato().schermata, 'partita');
+  assert.equal(env.api.stato().gioco, 'acchiappa');
+  assert.ok(env.api.stato().partita);
+});
+
+test('Scappa: auto-pausa in background e ripresa', () => {
+  const env = sessione({});
+  vaiAllaCorsa(env, 'facile');
+  for (let i = 0; i < 30; i++) env.frame();
+  env.doc.hidden = true;
+  for (const f of env.ascoltiDoc.visibilitychange || []) f({});
+  assert.equal(env.api.stato().pausa, true);
+  const m = env.api.stato().corsa.metri, d = env.api.stato().corsa.distanza;
+  for (let i = 0; i < 60; i++) env.frame();
+  assert.equal(env.api.stato().corsa.distanza, d, 'in pausa il mondo e fermo');
+  void m;
+  tocca(env, 'continua');
+  assert.equal(env.api.stato().pausa, false);
+});
+
+test('Scappa: verticale, orizzontale e rotazione a meta corsa senza errori', () => {
+  for (const [w, h] of [[375, 667], [667, 375], [1024, 768]]) {
+    const env = sessione({ larghezza: w, altezza: h });
+    vaiAllaCorsa(env, 'sfida');
+    corsaCasuale(env, 20, 9);
+    env.win.innerWidth = h; env.win.innerHeight = w;
+    for (const f of env.ascoltiWin.resize || []) f({});
+    corsaCasuale(env, 20, 10);
+    const c = env.api.stato().corsa;
+    if (c) assert.ok(Math.abs(c.pg.x - 0.35 * c.w) < 1e-6, 'protagonista al 35% della larghezza');
+  }
+});
+
+test('Scappa senza immagini e con touch (niente PointerEvent)', () => {
+  const env = sessione({ immagini: 'errore', pointer: false });
+  vaiAllaCorsa(env, 'facile', false);
+  for (let i = 0; i < 600; i++) {
+    if (i % 40 === 0) {
+      env.canvas.emetti('touchstart', { changedTouches: [{ identifier: 3, clientX: 400, clientY: 700 }] });
+      env.canvas.emetti('touchend', { changedTouches: [{ identifier: 3, clientX: 400, clientY: 700 }] });
+    }
+    env.frame();
+  }
+  assert.equal(env.api.stato().schermata, 'partita');
+});
+
+test('Scappa: con le misure vere dei PNG il cattivo si vede avvicinarsi anche in verticale', () => {
+  for (const [w, h] of [[390, 844], [375, 667], [667, 375], [1024, 768]]) {
+    const env = sessione({ larghezza: w, altezza: h });
+    vaiAllaCorsa(env, 'sfida');
+    const a = env.api.stato();
+    const vicino = a.posCattivo(0), lontano = a.posCattivo(1);
+    const px = a.corsa.pg.x;
+    assert.ok(vicino.x < px, `vicino dietro di lei a ${w}x${h}`);
+    assert.ok(vicino.x - lontano.x >= vicino.cw * 0.45, `corsa visibile a ${w}x${h}: ${vicino.x - lontano.x}`);
+    assert.ok(lontano.x + vicino.cw / 2 > 0, `non esce del tutto a ${w}x${h}`);
+    assert.ok(a.posCattivo(0.5).x < vicino.x && a.posCattivo(0.5).x > lontano.x);
+  }
 });
