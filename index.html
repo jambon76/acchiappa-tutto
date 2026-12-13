@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Acchiappa tutto</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Acchiappa tutto">
+<meta name="theme-color" content="#8fd3ff">
+<link rel="apple-touch-icon" href="./img/icona-180.png">
+<link rel="icon" href="./img/icona-192.png">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="stylesheet" href="./stile.css">
+</head>
+<body>
+<canvas id="tela"></canvas>
+<div id="sicuro" aria-hidden="true"></div>
+<script type="module">
+import { avvia } from './gioco.js';
+avvia({ window, document, canvas: document.getElementById('tela') });
+</script>
+</body>
+</html>
