@@ -107,7 +107,7 @@ export function creaCoppia({ lA = 390, hA = 844, lB = 390, hB = 844, online } = 
   }
   // entrambi scelgono e premono pronto: parte il conto alla rovescia
   function avviaGioco(gioco, { livA = 'facile', livB = 'facile' } = {}) {
-    tocca(A, gioco === 'corsa' ? 'd_corsa' : 'd_acchiappa');
+    tocca(A, gioco === 'corsa' ? 'd_corsa' : gioco === 'stella' ? 'd_stella' : 'd_acchiappa');
     passi(3);
     tocca(A, livA === 'facile' ? 'd_facile' : 'd_sfida');
     tocca(B, livB === 'facile' ? 'd_facile' : 'd_sfida');

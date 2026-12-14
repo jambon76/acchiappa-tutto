@@ -4,12 +4,15 @@
 //
 // Messaggi (JSON piccoli, nessun dato personale: solo personaggio, livello e stato di gioco):
 //   ciao{v} scelta{pers,liv,pronto} gioco{g} via{g,seed,w,durata} tempo{r} dito{x} stato{...}
-//   corsa{metri,stelle,y,pen,colpi,inv,aria} fine{punti} esito{punti:[host,ospite]} pausa riprendi rivincita addio{m?:'pausa'}
+//   corsa{metri,stelle,y,pen,colpi,inv,aria} stella{p,s,m,c} fine{punti} esito{punti:[host,ospite]} pausa riprendi rivincita addio{m?:'pausa'}
 // Frequenze: dito 20/s (ospite, Acchiappa), stato 15/s (host, Acchiappa), corsa 10/s (entrambi, Scappa), tempo 2/s (host).
+// Stella: stesso seme = stesso copione del cattivo; ognuno giudica da solo (nessuna penalita' di rete) e manda
+// stella{p,s,m,c} a 10/s; chi arriva manda fine{punti} (tempo di gioco dentro il punteggio); l'host e' l'arbitro.
 
 import * as L from './logica.js';
 import * as D from './logica-due.js';
 import { ERRORI } from './rete.js';
+import { punteggioStella, haArrivato, tempoDaPunteggio } from './logica-stella.js';
 
 const HZ_DITO = 20, HZ_STATO = 15, HZ_CORSA = 10, HZ_TEMPO = 2;
 const ATTESA_FINE = 3;   // s: l'host aspetta il punteggio finale dell'ospite (Scappa)
@@ -25,7 +28,7 @@ export function creaDue(amb) {
     ruolo: null,        // 'host' | 'ospite'
     codice: '', cifre: '', aperta: false, connesso: false,
     errore: null,
-    gioco: null,        // 'acchiappa' | 'corsa'
+    gioco: null,        // 'acchiappa' | 'corsa' | 'stella'
     mia: { pers: 'a', liv: 'facile', pronto: false },
     altra: { pers: 'b', liv: 'facile', pronto: false },
     conto: 0, restante: D.DURATA_PARTITA, durata: D.DURATA_PARTITA,
@@ -38,6 +41,7 @@ export function creaDue(amb) {
   };
   let stanza = null, canale = null, partita = null, seed = 1, rngCorsa = null;
   let fx = [], evPendenti = [];
+  let ultimoOspite = { p: 0, tg: 0 };
   let tDito = 0, tStato = 0, tCorsa = 0, tTempo = 0, nStato = 0, ultimoN = -1, fineAltro = null, tentativi = 0, fineOspite = null;
   const host = () => s.ruolo === 'host';
 
@@ -53,7 +57,7 @@ export function creaDue(amb) {
     if (s.fase === 'errore') return;
     if (motivo === 'pausa') invia({ t: 'addio', m: 'pausa' }); // anche l'altro vede l'avviso giusto
     chiudiTutto(false);
-    amb.corsa?.ferma();
+    amb.corsa?.ferma(); amb.stella?.ferma();
     s.fase = 'errore'; s.errore = motivo === ERRORI.NON_CARICATO ? ERRORI.RETE : motivo; s.erroreT = 0;
     partita = null;
   }
@@ -66,7 +70,7 @@ export function creaDue(amb) {
     });
     s.mia = { pers: 'a', liv: 'facile', pronto: false };
     s.altra = { pers: 'b', liv: 'facile', pronto: false };
-    partita = null; fx = []; evPendenti = []; amb.corsa?.ferma();
+    partita = null; fx = []; evPendenti = []; amb.corsa?.ferma(); amb.stella?.ferma();
   }
   function attacca(c) {
     canale = c;
@@ -118,6 +122,10 @@ export function creaDue(amb) {
         partita.pg.x = partita.pg.mira = partita.w * 0.75;
         partita.avv.x = partita.avv.mira = partita.w * 0.25;
       }
+    } else if (s.gioco === 'stella') {
+      ultimoOspite = { p: 0, tg: 0 };
+      amb.stella.inizia(s.mia.liv, s.mia.pers, { rng: L.creaRng(seed), versus: { ...D.HANDICAP_STELLA[s.mia.liv] }, rivale: s.altra.pers });
+      partita = null;
     } else {
       rngCorsa = L.creaRng(seed);
       amb.corsa.inizia(s.mia.liv, s.mia.pers, { versus: { ...D.HANDICAP_CORSA[s.mia.liv] }, rivale: s.altra.pers });
@@ -162,8 +170,15 @@ export function creaDue(amb) {
           fineAltro = D.punteggioCorsa(m);
         }
         break;
+      case 'stella':
+        if (s.gioco === 'stella' && (s.fase === 'partita' || s.fase === 'conto')) {
+          ultimoOspite = { p: m.p, tg: m.tg };
+          amb.stella.impostaRivale(m);
+        }
+        break;
       case 'fine':
-        if (host() && s.fase === 'partita' && s.gioco === 'corsa') { // puo' arrivare un attimo prima dello scadere dell'host
+        if (host() && s.fase === 'partita' && s.gioco === 'stella') fineOspite = m.punti; // l'arbitro decide nel ciclo
+        else if (host() && s.fase === 'partita' && s.gioco === 'corsa') { // puo' arrivare un attimo prima dello scadere dell'host
           if (s.finale) chiudiCorsa(m.punti); else fineOspite = m.punti;
         }
         break;
@@ -208,7 +223,7 @@ export function creaDue(amb) {
     s.punti = [miei, altrui];
     s.risultato = miei > altrui ? 'vinto' : miei < altrui ? 'perso' : 'pareggio';
     s.fase = 'fine'; s.finale = false; s.pausaLocale = false; s.pausaRemota = false;
-    amb.corsa?.ferma();
+    amb.corsa?.ferma(); amb.stella?.ferma();
   }
   function chiudiCorsa(puntiOspite) { // host: Scappa
     const c = amb.corsa.stato();
@@ -216,8 +231,33 @@ export function creaDue(amb) {
     invia({ t: 'esito', punti: [miei, puntiOspite] });
     terminaConEsito(miei, puntiOspite);
   }
+  const mioStella = () => { // il mio punteggio di Stella (arrivo con tempo, oppure strada fatta)
+    const c = amb.stella.stato();
+    return c ? punteggioStella({ arrivato: c.arrivato, tempo: c.tempoArrivo, p: c.p }) : 0;
+  };
+  const puntiOspiteStella = () => (fineOspite != null ? fineOspite : punteggioStella({ p: ultimoOspite.p }));
+  function chiudiStella() { // host: arbitro
+    const miei = mioStella(), altrui = puntiOspiteStella();
+    invia({ t: 'esito', punti: [miei, altrui] });
+    terminaConEsito(miei, altrui);
+  }
+  // L'host decide quando ha le informazioni giuste: chi arriva prima nel TEMPO DI GIOCO vince, anche se il
+  // messaggio dell'altro viaggia piano. Se l'ospite e' arrivato a tempo T l'host gioca fino a T; se l'host e'
+  // arrivato aspetta l'ospite finche' il suo tempo non supera quello dell'host (o ATTESA_FINE).
+  function arbitroStella() {
+    const c = amb.stella.stato();
+    if (!c) return;
+    const ospArrivato = fineOspite != null && haArrivato(fineOspite);
+    if (c.arrivato) {
+      if (fineOspite != null || ultimoOspite.tg >= c.tempoArrivo || s.finaleT > ATTESA_FINE) chiudiStella();
+    } else if (ospArrivato) {
+      const tOsp = tempoDaPunteggio(fineOspite);
+      if (c.t >= tOsp) chiudiStella();
+    } else if (s.finale && (fineOspite != null || s.finaleT > ATTESA_FINE)) chiudiStella(); // tempo scaduto
+  }
   function fineTempoOspite() { // ospite: il tempo e' scaduto, manda il punteggio finale
     s.finale = true; s.finaleT = 0; s.restante = 0;
+    if (s.gioco === 'stella') invia({ t: 'fine', punti: mioStella() });
     if (s.gioco === 'corsa') {
       const c = amb.corsa.stato();
       invia({ t: 'fine', punti: c ? D.punteggioCorsa(c) : 0 });
@@ -226,7 +266,8 @@ export function creaDue(amb) {
   function fineTempoHost() {
     s.finale = true; s.finaleT = 0; s.restante = 0;
     invia({ t: 'tempo', r: 0 });
-    if (s.gioco === 'corsa' && fineOspite != null) chiudiCorsa(fineOspite);
+    if (s.gioco === 'stella') arbitroStella();
+    else if (s.gioco === 'corsa' && fineOspite != null) chiudiCorsa(fineOspite);
     else if (s.gioco === 'acchiappa') {
       const p0 = partita.pg.punti, p1 = partita.avv.punti;
       invia({ t: 'esito', punti: [p0, p1] });
@@ -256,9 +297,9 @@ export function creaDue(amb) {
       }
     } else if (s.fase === 'lobby') {
       switch (id) {
-        case 'd_acchiappa': case 'd_corsa':
+        case 'd_acchiappa': case 'd_corsa': case 'd_stella':
           if (!host()) break;
-          s.gioco = id === 'd_corsa' ? 'corsa' : 'acchiappa'; s.mia.pronto = false;
+          s.gioco = id === 'd_corsa' ? 'corsa' : id === 'd_stella' ? 'stella' : 'acchiappa'; s.mia.pronto = false;
           invia({ t: 'gioco', g: s.gioco }); mandaScelta();
           break;
         case 'd_pa': case 'd_pb': s.mia.pers = id === 'd_pa' ? 'a' : 'b'; s.mia.pronto = false; mandaScelta(); break;
@@ -283,6 +324,11 @@ export function creaDue(amb) {
   }
   function tocco() {
     if (s.fase === 'partita' && s.gioco === 'corsa' && !s.pausaLocale && !s.pausaRemota && !s.finale) amb.corsa.tocco();
+  }
+  function tieni(giu) { // dito giu'/su (Stella)
+    if (s.gioco !== 'stella' || !amb.stella) return;
+    if (!giu) amb.stella.tieni(false);
+    else if (s.fase === 'partita' && !s.pausaLocale && !s.pausaRemota && !s.finale) amb.stella.tieni(true);
   }
   function sospendi() {
     if ((s.fase === 'partita' || s.fase === 'conto') && !s.pausaLocale) { s.pausaLocale = true; invia({ t: 'pausa' }); }
@@ -321,7 +367,8 @@ export function creaDue(amb) {
     }
     if (s.finale) { // tempo scaduto: si aspetta solo il verdetto
       s.finaleT += dt;
-      if (host() && s.gioco === 'corsa' && s.finaleT > ATTESA_FINE) chiudiCorsa(fineAltro ?? 0);
+      if (host() && s.gioco === 'stella') arbitroStella();
+      else if (host() && s.gioco === 'corsa' && s.finaleT > ATTESA_FINE) chiudiCorsa(fineAltro ?? 0);
       else if (!host() && s.finaleT > ATTESA_ESITO) errore('rete');
       return;
     }
@@ -330,9 +377,10 @@ export function creaDue(amb) {
       tTempo += dt;
       if (tTempo >= 1 / HZ_TEMPO) { tTempo = 0; invia({ t: 'tempo', r: Math.round(s.restante * 10) / 10 }); }
     }
-    if (s.gioco === 'acchiappa') aggiornaAcchiappa(dt); else aggiornaCorsa(dt);
+    if (s.gioco === 'acchiappa') aggiornaAcchiappa(dt); else if (s.gioco === 'stella') aggiornaStellaDue(dt); else aggiornaCorsa(dt);
+    if (s.fase !== 'partita') return; // la partita puo' chiudersi dentro l'aggiornamento
     if (host() && s.restante <= 0 && !s.finale) fineTempoHost();
-    else if (!host() && s.restante <= 0 && s.gioco === 'corsa' && !s.finale) fineTempoOspite();
+    else if (!host() && s.restante <= 0 && s.gioco !== 'acchiappa' && !s.finale) fineTempoOspite();
   }
   function aggiornaAcchiappa(dt) {
     const st = partita;
@@ -360,6 +408,23 @@ export function creaDue(amb) {
       if (tDito >= 1 / HZ_DITO) { tDito = 0; invia({ t: 'dito', x: +(st.pg.mira / st.w).toFixed(4) }); }
     }
   }
+  function aggiornaStellaDue(dt) {
+    amb.stella.aggiorna(dt);
+    const c = amb.stella.stato();
+    if (!c) return;
+    s.punti = [punteggioStella({ p: c.p }), punteggioStella({ p: ultimoOspite.p })];
+    tCorsa += dt;
+    const arrivo = c.arrivato;
+    if (arrivo || tCorsa >= 1 / HZ_CORSA) {
+      tCorsa = 0;
+      invia({ t: 'stella', p: +c.p.toFixed(4), s: +c.t.toFixed(3), m: !!c.muove, c: c.preso > 0 });
+    }
+    if (arrivo) {
+      s.finale = true; s.finaleT = 0;
+      if (host()) arbitroStella();
+      else invia({ t: 'fine', punti: mioStella() });
+    } else if (host()) arbitroStella();
+  }
   function aggiornaCorsa(dt) {
     amb.corsa.aggiorna(dt, rngCorsa);
     const c = amb.corsa.stato();
@@ -377,7 +442,7 @@ export function creaDue(amb) {
     get stato() { return s; },
     get partita() { return partita; },
     get seed() { return seed; },
-    premi, mira, tocco, aggiorna, sospendi, riprendi, esci, ridimensiona, errore,
+    premi, mira, tocco, tieni, aggiorna, sospendi, riprendi, esci, ridimensiona, errore,
     prendiFx() { const f = fx; fx = []; return f; },
   };
 }

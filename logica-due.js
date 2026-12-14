@@ -1,6 +1,7 @@
 // "In due": funzioni pure (niente rete, niente disegno), cosi' si provano senza dispositivi.
+export { HANDICAP_STELLA, punteggioStella } from './logica-stella.js';
 
-export const VERSIONE_PROTOCOLLO = 1;
+export const VERSIONE_PROTOCOLLO = 2; // 2: aggiunto il gioco 'stella' (messaggio stella)
 export const DURATA_PARTITA = 90;      // secondi di partita
 export const CONTO_ALLA_ROVESCIA = 3;  // 3-2-1
 export const TIMEOUT_CONNESSIONE = 15; // secondi
@@ -10,7 +11,7 @@ export const AREA_FACILE = 1.4;        // handicap Acchiappa: presa +40% in larg
 
 export const LIVELLI = ['facile', 'sfida'];
 export const PERSONAGGI = ['a', 'b'];
-export const GIOCHI = ['acchiappa', 'corsa'];
+export const GIOCHI = ['acchiappa', 'corsa', 'stella'];
 
 // Handicap Scappa in due. Il livello regola solo il proprio runner, la pista e' la stessa per tutti.
 //   penalita: metri tolti al punteggio per ogni colpo; invuln: secondi di invulnerabilita' dopo un colpo;
@@ -88,6 +89,10 @@ export function validaMessaggio(m) {
       if (![m.metri, m.stelle, m.y, m.pen].every(num)) return null;
       return { t: 'corsa', metri: Math.max(0, m.metri), stelle: Math.max(0, m.stelle), y: m.y,
         pen: Math.max(0, m.pen), colpi: num(m.colpi) ? Math.max(0, m.colpi) : 0, inv: num(m.inv) ? m.inv : 0, aria: m.aria === true };
+    }
+    case 'stella': { // 1, 2, 3 stella: p = strada fatta (0-1), s = tempo di gioco, m = cammina, c = e' stata vista
+      if (!num(m.p) || !num(m.s)) return null;
+      return { t: 'stella', p: lim(m.p, 0, 1), tg: Math.max(0, m.s), m: m.m === true, c: m.c === true };
     }
     case 'fine':
       return num(m.punti) ? { t: 'fine', punti: Math.max(0, Math.floor(m.punti)) } : null;

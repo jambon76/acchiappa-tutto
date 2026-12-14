@@ -115,7 +115,7 @@ for (const [W, H] of [[375, 667], [390, 844], [1024, 768]]) {
   test(`Home ${W}x${H}: sprite decorativi dentro lo schermo e senza coprire i bottoni`, () => {
     const env = ambiente(W, H);
     assert.equal(env.api.stato().schermata, 'home');
-    const bt = env.api.bottoni(), bottoni = [bt.facile, bt.sfida, bt.scappa, bt.audio];
+    const bt = env.api.bottoni(), bottoni = [bt.facile, bt.sfida, bt.scappa, bt.stella, bt.due, bt.audio];
     const dec = env.api.decorazioniHome();
     assert.ok(dec.length >= 1, 'almeno un personaggio decorativo si vede');
     for (const d of dec) {
@@ -128,7 +128,7 @@ for (const [W, H] of [[375, 667], [390, 844], [1024, 768]]) {
 test('Home 375x667: la funzione pura rimpicciolisce invece di coprire Scappa', () => {
   const l = ambiente(375, 667).api.bottoni();
   const grande = decorazioniHome({ W: 375, H: 667, ins: { t: 20, r: 0, b: 20, l: 0 }, bottoni: [], prop: () => 0.65 });
-  const vero = decorazioniHome({ W: 375, H: 667, ins: { t: 20, r: 0, b: 20, l: 0 }, bottoni: [l.facile, l.sfida, l.scappa], prop: () => 0.65 });
+  const vero = decorazioniHome({ W: 375, H: 667, ins: { t: 20, r: 0, b: 20, l: 0 }, bottoni: [l.facile, l.sfida, l.scappa, l.stella, l.due], prop: () => 0.65 });
   assert.ok(vero.length === 0 || vero[0].h < grande[0].h, 'piu piccolo (o omesso) quando i bottoni occupano il posto');
 });
 

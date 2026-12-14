@@ -1,6 +1,7 @@
 // "In due": disposizione dei bottoni (funzione pura, provabile) e disegno delle schermate.
 // Il disegno usa gli attrezzi di gioco.js passati in "d" (come fa creaCorsa).
 
+import { haArrivato, tempoDaPunteggio } from './logica-stella.js';
 export const COLORE_TU = '#2fc4ff';     // contorno e freccia di chi gioca su questo dispositivo
 export const COLORE_ALTRO = '#ff8a3d';  // contorno e freccia dell'altro giocatore
 
@@ -81,18 +82,23 @@ export function layoutDue(fase, m) {
     const ax = (W - aw) / 2, ay = yTop, ah = fondo - yTop;
     const cw = (aw - (colonne - 1) * gap) / colonne, ch = Math.min(190, (ah - (righe - 1) * gap) / righe);
     const cella = (i) => ({ x: ax + (i % colonne) * (cw + gap), y: ay + Math.floor(i / colonne) * (ch + gap), w: cw, h: ch });
-    const coppia = (c, id1, id2) => {
-      const w1 = Math.min(240, (c.w - gap) / 2), x0 = c.x + (c.w - 2 * w1 - gap) / 2;
-      b[id1] = { x: x0, y: c.y, w: w1, h: c.h };
-      b[id2] = { x: x0 + w1 + gap, y: c.y, w: w1, h: c.h };
+    const coppia = (c, ...ids) => {
+      const n = ids.length, w1 = Math.min(240, (c.w - (n - 1) * gap) / n), x0 = c.x + (c.w - n * w1 - (n - 1) * gap) / 2;
+      ids.forEach((id, i) => { b[id] = { x: x0 + i * (w1 + gap), y: c.y, w: w1, h: c.h }; });
     };
-    if (m.ruolo === 'host') coppia(cella(0), 'd_acchiappa', 'd_corsa'); else z.gioco = cella(0);
+    if (m.ruolo === 'host') coppia(cella(0), 'd_acchiappa', 'd_corsa', 'd_stella'); else z.gioco = cella(0);
     coppia(cella(1), 'd_pa', 'd_pb');
     coppia(cella(2), 'd_facile', 'd_sfida');
     const cp = cella(3), pw = Math.min(cp.w, 480);
     b.d_pronto = { x: cp.x + (cp.w - pw) / 2, y: cp.y, w: pw, h: cp.h };
   }
   return { b, z };
+}
+
+// Fine partita Stella: tempo di arrivo ("12.3") oppure "-" se non e arrivato.
+function etichettaStella(punti) {
+  if (!haArrivato(punti)) return '-';
+  return (tempoDaPunteggio(punti)).toFixed(1);
 }
 
 export function creaSchermateDue(d) {
@@ -260,6 +266,12 @@ export function creaSchermateDue(d) {
           if (nome === 'acchiappa') {
             icone.stella(ctx, r.x + r.w * 0.5, r.y + r.h * 0.4, Math.min(r.w, r.h) * 0.55);
             disegnaSprite('a', r.x + r.w * 0.5, r.y + r.h * 0.95, r.h * 0.4 * proporzione('a'), r.h * 0.4, {});
+          } else if (nome === 'stella') {
+            // cattivo di spalle (sagoma scura) con la stella sopra
+            icone.stella(ctx, r.x + r.w * 0.5, r.y + r.h * 0.34, Math.min(r.w, r.h) * 0.5);
+            ctx.save(); ctx.globalAlpha = 0.85;
+            d.disegnaSagoma('cattivo', r.x + r.w * 0.5, r.y + r.h * 0.95, r.h * 0.36 * proporzione('cattivo'), r.h * 0.36);
+            ctx.restore();
           } else {
             icone.bandiera(ctx, r.x + r.w * 0.5, r.y + r.h * 0.42, Math.min(r.w, r.h) * 0.6);
             disegnaSprite('cattivo', r.x + r.w * 0.5, r.y + r.h * 0.95, r.h * 0.34 * proporzione('cattivo'), r.h * 0.34, { rot: 0.1 });
@@ -268,6 +280,7 @@ export function creaSchermateDue(d) {
         if (b.d_acchiappa) {
           disegnaGioco(b.d_acchiappa, 'acchiappa', sd.gioco === 'acchiappa');
           disegnaGioco(b.d_corsa, 'corsa', sd.gioco === 'corsa');
+          disegnaGioco(b.d_stella, 'stella', sd.gioco === 'stella');
         } else {
           const g = z.gioco;
           rrect(ctx, g.x, g.y, g.w, g.h, Math.min(g.w, g.h) * 0.2); ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fill(); tratto(ctx, 5);
@@ -315,7 +328,8 @@ export function creaSchermateDue(d) {
           const sc = c.vince ? 1 + Math.sin(tempo * 5) * 0.04 : 1;
           disegnaSprite(c.pers, c.x, cy, hs * proporzione(c.pers), hs, { sx: sc, sy: sc });
           marcatore(c.x, cy, hs * proporzione(c.pers), hs, c.col, tempo);
-          testo(ctx, String(c.punti), c.x, cy + hs * 0.34, hs * 0.4, c.vince ? '#ffb000' : '#fff');
+          const et = sd.gioco === 'stella' ? etichettaStella(c.punti) : String(c.punti);
+          testo(ctx, et, c.x, cy + hs * 0.34, hs * 0.4, c.vince ? '#ffb000' : '#fff');
           if (c.vince) icone.coppa(ctx, c.x, p.y + zona * 0.1 + Math.sin(tempo * 4) * 4, hs * 0.55);
         }
         if (sd.risultato === 'pareggio') testo(ctx, '=', p.x + p.w / 2, cy - hs * 0.4, hs * 0.5, '#ffb000');

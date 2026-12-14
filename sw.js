@@ -1,6 +1,6 @@
 // Service worker: cache-first con fallback alla rete.
 // Quando cambi un file del gioco, incrementa VERSIONE (vedi README).
-const VERSIONE = 'v4';
+const VERSIONE = 'v5';
 const CACHE = 'acchiappa-tutto-' + VERSIONE;
 
 const ESSENZIALI = [
@@ -14,6 +14,8 @@ const ESSENZIALI = [
   './rete.js',
   './logica-due.js',
   './due.js',
+  './logica-stella.js',
+  './stella.js',
   './schermate-due.js',
   './vendor/peerjs.min.js',
   './manifest.webmanifest',

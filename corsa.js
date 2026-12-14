@@ -522,6 +522,7 @@ export function creaCorsa(d) {
     inizia, ferma, ridimensiona, impostaRivale, tocco, aggiorna, disegna, disegnaHud,
     stato: () => st,
     posCattivo,
+    marionetta: disegnaMarionetta,
     get finita() { return !!(st && st.finita); },
     get fineT() { return fineT; },
   };

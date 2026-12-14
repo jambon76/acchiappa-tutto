@@ -4,6 +4,8 @@
 import * as L from './logica.js';
 import { creaCorsa, disposizioneFine, decorazioniHome } from './corsa.js';
 import { creaDue } from './due.js';
+import { creaStella } from './stella.js';
+import { aggiornaRecordTempo, haArrivato, tempoDaPunteggio } from './logica-stella.js';
 import { creaRetePeer } from './rete.js';
 import { layoutDue, creaSchermateDue, COLORE_TU, COLORE_ALTRO } from './schermate-due.js';
 
@@ -42,13 +44,17 @@ export function avvia(amb) {
   let W = 360, H = 640, dpr = 1;
   let ins = { t: 0, r: 0, b: 0, l: 0 };
   let schermata = 'home'; // home | scelta | livello | partita | fine | due
-  let gioco = 'acchiappa'; // acchiappa | corsa (Scappa!)
+  let gioco = 'acchiappa'; // acchiappa | corsa (Scappa!) | stella (1, 2, 3 stella)
   let modalita = 'facile';
   let livelloCorsa = 'facile';
   let personaggio = 'a';
   let partita = null;
   let pausa = false;
   let record = parseInt(leggi('record'), 10) || 0;
+  const numRec = (k) => { const v = parseFloat(leggi(k)); return Number.isFinite(v) && v > 0 ? v : 0; };
+  const recordStella = { facile: numRec('record-stella-facile'), sfida: numRec('record-stella-sfida') }; // secondi, meno = meglio
+  let livelloStella = 'facile';
+  let ditiStella = new Set(); // id dei puntatori che tengono premuto
   let recordCorsa = parseInt(leggi('record-scappa'), 10) || 0; // chiave separata: acchiappa-tutto:record-scappa
   let fine = null;
   let fineTimer = 0;
@@ -146,6 +152,9 @@ export function avvia(amb) {
         nota(700, 0.1, 0.9, 'sine', 0.18, 1800);
       },
       rientro: () => nota(500, 0, 0.2, 'sine', 0.15, 250),
+      conta: (n) => { const f = [392, 494, 587][((n || 1) - 1) % 3]; nota(f, 0, 0.3, 'triangle', 0.34); nota(f * 2, 0.02, 0.2, 'sine', 0.16); },
+      stella: () => { nota(880, 0, 0.14, 'square', 0.22, 1320); [1046.5, 1318.5, 1568].forEach((f, i) => nota(f, 0.08 + i * 0.07, 0.4, 'triangle', 0.3)); },
+      preso: () => { nota(420, 0, 0.45, 'sawtooth', 0.22, 110); nota(210, 0.08, 0.4, 'square', 0.12, 80); },
       gameover: () => [523.25, 440, 349.23, 261.63].forEach((f, i) => nota(f, i * 0.18, 0.3, 'triangle', 0.28)),
     };
     return {
@@ -439,6 +448,37 @@ export function avvia(amb) {
     },
   });
 
+  // ---------- 1, 2, 3 stella: disegno e ciclo in stella.js, regole in logica-stella.js ----------
+  const parla = (t) => {
+    try {
+      const ss = win.speechSynthesis;
+      if (!audio.attivo || !ss || typeof win.SpeechSynthesisUtterance !== 'function') return;
+      const u = new win.SpeechSynthesisUtterance(t);
+      u.lang = 'it-IT'; u.rate = 0.9; u.volume = 0.9;
+      ss.cancel(); ss.speak(u);
+    } catch (e) { /* facoltativo: se manca, resta il suono */ }
+  };
+  const taci = () => { try { if (win.speechSynthesis) win.speechSynthesis.cancel(); } catch (e) { /* niente */ } };
+  const stella = creaStella({
+    ctx, audio, icone, disegnaSprite, rrect, pennello, tratto, percorsoStella, testo, limita, proporzione,
+    immagine: (nome) => immagini[nome],
+    dim: () => ({ W, H, s: H / L.ALTEZZA, S: misura(), ins }),
+    marionetta: corsa.marionetta,
+    creaCanvas: (w, h) => { const c = doc.createElement('canvas'); c.width = w; c.height = h; return c; },
+    parla, taci,
+    fx: {
+      scintille: (x, y, n, col) => scintille(x, y, n, col),
+      coriandoli: (x, y, n, larg) => coriandoli(x, y, n, larg),
+      rimbalza: () => { rimbalzo = 0.4; },
+      festa: () => { festaT = 1.2; },
+      scuoti: (forte) => { trema = 0.6; if (forte) lampo = 0.25; },
+      trema: () => trema,
+      lampo: () => lampo,
+      festaT: () => festaT,
+      disegnaParticelle: () => disegnaParticelle(),
+    },
+  });
+
   // ---------- In due (online a due): regole e rete in due.js, schermate in schermate-due.js ----------
   const misureDue = () => { const s = scala(); const [mb, ma] = margini(); return { w: W / s, mb, ma }; };
   const due = creaDue({
@@ -448,9 +488,10 @@ export function avvia(amb) {
     proporzione,
     misure: misureDue,
     corsa,
+    stella,
     suHome: () => vaiACasa(),
   });
-  const schermateDue = creaSchermateDue({ ctx, icone, testo, bottone, rrect, tratto, disegnaSprite, proporzione });
+  const schermateDue = creaSchermateDue({ ctx, icone, testo, bottone, rrect, tratto, disegnaSprite, disegnaSagoma, proporzione });
   function layoutDueCompleto() {
     return layoutDue(due.stato.fase, { W, H, ins, S: misura(), ruolo: due.stato.ruolo, pausa: due.stato.pausaLocale });
   }
@@ -463,20 +504,21 @@ export function avvia(amb) {
       let bw, bh;
       const r = [];
       if (verticale) {
-        // 2x2: lascia in basso lo spazio per i due personaggi decorativi
-        const gap = Math.max(14, W * 0.04);
+        // 2 + 2 + 1: lascia in basso lo spazio per i due personaggi decorativi
+        const gap = Math.max(12, W * 0.035);
         bw = Math.min((W * 0.9 - gap) / 2, 230);
-        bh = limita(H * 0.22, 110, 210);
-        const y0 = Math.min(H * 0.27, H - 16 - ins.b - (2 * bh + gap));
+        bh = limita(H * 0.17, 90, 190);
+        const y0 = Math.min(H * 0.25, H - 16 - ins.b - (3 * bh + 2 * gap));
         const x0 = (W - 2 * bw - gap) / 2;
         for (let i = 0; i < 4; i++) r.push({ x: x0 + (i % 2) * (bw + gap), y: y0 + Math.floor(i / 2) * (bh + gap), w: bw, h: bh });
+        r.push({ x: (W - bw) / 2, y: y0 + 2 * (bh + gap), w: bw, h: bh });
       } else {
-        const gap = Math.max(14, W * 0.02);
-        bw = Math.min(W * 0.21, 250); bh = limita(H * 0.46, 130, 300);
-        const x0 = (W - 4 * bw - 3 * gap) / 2;
-        for (let i = 0; i < 4; i++) r.push({ x: x0 + i * (bw + gap), y: H * 0.36, w: bw, h: bh });
+        const gap = Math.max(10, W * 0.015);
+        bw = Math.min((W * 0.94 - 4 * gap) / 5, 230); bh = limita(H * 0.46, 120, 300);
+        const x0 = (W - 5 * bw - 4 * gap) / 2;
+        for (let i = 0; i < 5; i++) r.push({ x: x0 + i * (bw + gap), y: H * 0.36, w: bw, h: bh });
       }
-      [out.facile, out.sfida, out.scappa, out.due] = r;
+      [out.facile, out.sfida, out.scappa, out.stella, out.due] = r;
     } else if (schermata === 'scelta') {
       out.casa = { x: ins.l + 12, y: ins.t + 12, w: S, h: S };
       const y0 = ins.t + S + 24, hh = H - y0 - ins.b - 20;
@@ -559,8 +601,17 @@ export function avvia(amb) {
     pausa = false; fine = null; fineTimer = 0; puntatore = null;
     schermata = 'partita';
   }
+  function iniziaStella(livello) {
+    livelloStella = livello;
+    stella.inizia(livello, personaggio, { rng });
+    partita = null; ditiStella = new Set();
+    particelle = []; trema = 0; rimbalzo = 0; lampo = 0; festaT = 0;
+    pausa = false; fine = null; fineTimer = 0; puntatore = null;
+    schermata = 'partita';
+  }
   function vaiACasa() {
     due.esci();
+    ditiStella = new Set(); stella.ferma();
     schermata = 'home'; partita = null; corsa.ferma(); pausa = false; fine = null; particelle = []; puntatore = null;
   }
   function coriandoli(x, y, n, larghezza) {
@@ -634,20 +685,22 @@ export function avvia(amb) {
       case 'facile': gioco = 'acchiappa'; modalita = 'facile'; schermata = 'scelta'; break;
       case 'sfida': gioco = 'acchiappa'; modalita = 'sfida'; schermata = 'scelta'; break;
       case 'scappa': gioco = 'corsa'; schermata = 'scelta'; break;
+      case 'stella': gioco = 'stella'; schermata = 'scelta'; break;
       case 'due': due.esci(); schermata = 'due'; puntatore = null; break;
       case 'pa': case 'pb':
         personaggio = id === 'pa' ? 'a' : 'b';
-        if (gioco === 'corsa') schermata = 'livello'; else iniziaPartita(modalita);
+        if (gioco === 'corsa' || gioco === 'stella') schermata = 'livello'; else iniziaPartita(modalita);
         break;
-      case 'corsaFacile': iniziaCorsa('facile'); break;
-      case 'corsaSfida': iniziaCorsa('sfida'); break;
+      case 'corsaFacile': if (gioco === 'stella') iniziaStella('facile'); else iniziaCorsa('facile'); break;
+      case 'corsaSfida': if (gioco === 'stella') iniziaStella('sfida'); else iniziaCorsa('sfida'); break;
       case 'casa': case 'casaPausa': case 'casaFine': vaiACasa(); break;
-      case 'pausa': if (schermata === 'due') due.sospendi(); else pausa = true; break;
+      case 'pausa': if (schermata === 'due') due.sospendi(); else { pausa = true; fermaDita(); } break;
       case 'continua': if (schermata === 'due') due.riprendi(); else pausa = false; break;
-      case 'rigioca': if (gioco === 'corsa') iniziaCorsa(livelloCorsa); else iniziaPartita(modalita); break;
+      case 'rigioca': if (gioco === 'corsa') iniziaCorsa(livelloCorsa); else if (gioco === 'stella') iniziaStella(livelloStella); else iniziaPartita(modalita); break;
       default: if (schermata === 'due' && id.startsWith('d_')) due.premi(id); break;
     }
   }
+  function fermaDita() { ditiStella.clear(); stella.tieni(false); if (schermata === 'due') due.tieni(false); taci(); }
   const mira = (x) => {
     if (schermata === 'due') due.mira(x / scala());
     else if (partita) L.impostaMira(partita, x / scala());
@@ -660,15 +713,21 @@ export function avvia(amb) {
       const sd = due.stato;
       if (sd.fase === 'partita' && !sd.pausaLocale && !sd.pausaRemota) {
         if (sd.gioco === 'corsa') due.tocco();
+        else if (sd.gioco === 'stella') { ditiStella.add(id); due.tieni(true); }
         else if (puntatore == null) { puntatore = id; mira(x); }
       }
     } else if (schermata === 'partita' && !pausa) {
       if (gioco === 'corsa') corsa.tocco(); // ogni tocco = un salto (il secondo in aria e' il doppio salto)
+      else if (gioco === 'stella') { ditiStella.add(id); stella.tieni(true); }
       else if (puntatore == null) { puntatore = id; mira(x); }
     }
   }
   function muovi(id, x) { if (id === puntatore) mira(x); }
-  function su(id) { audio.sblocca(); if (id === puntatore) puntatore = null; }
+  function su(id) {
+    audio.sblocca();
+    if (id === puntatore) puntatore = null;
+    if (ditiStella.delete(id) && ditiStella.size === 0) { stella.tieni(false); if (schermata === 'due') due.tieni(false); }
+  }
 
   function registraInput() {
     const opz = { passive: false };
@@ -710,8 +769,10 @@ export function avvia(amb) {
   }
 
   function pausaAutomatica() {
+    fermaDita();
     if (schermata === 'due') due.sospendi();
-    if (schermata === 'partita' && gioco === 'corsa' && corsa.stato() && !corsa.finita) pausa = true;
+    if (schermata === 'partita' && gioco === 'stella' && stella.stato() && !stella.finita) pausa = true;
+    else if (schermata === 'partita' && gioco === 'corsa' && corsa.stato() && !corsa.finita) pausa = true;
     else if (schermata === 'partita' && partita && !partita.finita) pausa = true;
     audio.sospendi();
   }
@@ -741,10 +802,34 @@ export function avvia(amb) {
       L.ridimensiona(partita, W / scala(), mb, ma);
     }
     corsa.ridimensiona();
+    stella.ridimensiona();
     { const m = misureDue(); due.ridimensiona(m.w, m.mb, m.ma); }
   }
 
   // ---------- disegno ----------
+  // Sagoma scura di uno sprite (canvas fuori schermo + 'source-in': funziona ovunque, a differenza di ctx.filter su Safari).
+  const sagomeCache = new Map();
+  function disegnaSagoma(nome, x, fondo, w, h) {
+    const v = immagini[nome];
+    const cw = Math.max(1, Math.round(w)), ch = Math.max(1, Math.round(h));
+    let c = null;
+    if (v && v.stato === 'ok' && v.img) {
+      const chiave = nome + ':' + cw + 'x' + ch;
+      c = sagomeCache.get(chiave);
+      if (c === undefined) {
+        try {
+          c = doc.createElement('canvas'); c.width = cw; c.height = ch;
+          const g = c.getContext('2d');
+          g.drawImage(v.img, 0, 0, cw, ch);
+          g.globalCompositeOperation = 'source-in';
+          g.fillStyle = '#2a1d3a'; g.fillRect(0, 0, cw, ch);
+        } catch (e) { c = null; }
+        sagomeCache.set(chiave, c);
+      }
+    }
+    if (c) ctx.drawImage(c, x - w / 2, fondo - h, w, h);
+    else { rrect(ctx, x - w / 2, fondo - h, w, h, w * 0.4); ctx.fillStyle = '#2a1d3a'; ctx.fill(); }
+  }
   function disegnaSprite(nome, x, fondo, w, h, o) {
     o = o || {};
     ctx.save();
@@ -836,6 +921,19 @@ export function avvia(amb) {
     }
   }
 
+  function disegnaPartitaStella() {
+    stella.disegna();
+    const l = layout();
+    bottone(ctx, l.casa, '#4da6ff', 'casa');
+    if (l.pausa) bottone(ctx, l.pausa, '#ffb23c', 'pausa');
+    stella.disegnaHud();
+    if (pausa) {
+      ctx.fillStyle = 'rgba(30, 20, 60, 0.55)'; ctx.fillRect(0, 0, W, H);
+      bottone(ctx, l.continua, '#5bd16a', 'play');
+      bottone(ctx, l.casaPausa, '#4da6ff', 'casa');
+    }
+  }
+
   function disegnaHud() {
     const st = partita, l = layout(), S = misura();
     bottone(ctx, l.casa, '#4da6ff', 'casa');
@@ -893,7 +991,7 @@ export function avvia(amb) {
   // sprite decorativi della Home: mai sopra i bottoni (vedi decorazioniHome in corsa.js)
   function decorazioniHome2() {
     const l = layout();
-    return decorazioniHome({ W, H, ins, bottoni: [l.facile, l.sfida, l.scappa, l.due, l.audio].filter(Boolean), prop: proporzione });
+    return decorazioniHome({ W, H, ins, bottoni: [l.facile, l.sfida, l.scappa, l.stella, l.due, l.audio].filter(Boolean), prop: proporzione });
   }
   function disposizioneFine2() {
     const l = layout();
@@ -925,6 +1023,15 @@ export function avvia(amb) {
     }
     disegnaSprite('cattivo', sc.x + sc.w * 0.5 - hs * 0.42, piedi - rimb, hs * 0.8 * proporzione('cattivo'), hs * 0.8, { rot: 0.15 });
     disegnaSprite('a', sc.x + sc.w * 0.5 + hs * 0.35, piedi - rimb * 1.4, hs * proporzione('a'), hs, { rot: Math.sin(tempo * 9) * 0.04 });
+    // 1, 2, 3 stella: il cattivo di spalle (sagoma scura) e una stella
+    const sl = l.stella;
+    bottone(ctx, sl, '#4dc3c3', null);
+    {
+      const h2 = Math.min(sl.h * 0.62, sl.w * 0.46), p2 = sl.y + sl.h * 0.9;
+      disegnaSagoma('cattivo', sl.x + sl.w * 0.3, p2, h2 * 0.8 * proporzione('cattivo'), h2 * 0.8);
+      disegnaSprite('a', sl.x + sl.w * 0.7, p2, h2 * proporzione('a'), h2, {});
+      icone.stella(ctx, sl.x + sl.w / 2, sl.y + sl.h * 0.26, Math.min(sl.w, sl.h) * 0.4);
+    }
     if (l.due) { bottone(ctx, l.due, '#ff8fb1', null); schermateDue.iconaDue(l.due, tempo); }
     bottone(ctx, l.audio, '#8e7cc3', 'audio', audio.attivo);
   }
@@ -939,7 +1046,11 @@ export function avvia(amb) {
     bottone(ctx, c, '#ff7a59', null);
     icone.stella(ctx, c.x + c.w / 2, c.y + c.h * 0.4, Math.min(c.w, c.h) * 0.62);
     icone.coppa(ctx, c.x + c.w / 2 - c.h * 0.16, c.y + c.h * 0.84, c.h * 0.26);
-    testo(ctx, String(recordCorsa), c.x + c.w / 2, c.y + c.h * 0.84, c.h * 0.2, '#fff', 'left');
+    if (gioco === 'stella') {
+      for (const [r, liv] of [[f, 'facile'], [c, 'sfida']]) {
+        if (recordStella[liv] > 0) { icone.coppa(ctx, r.x + r.w / 2 - r.h * 0.16, r.y + r.h * 0.84, r.h * 0.26); testo(ctx, recordStella[liv].toFixed(1), r.x + r.w / 2, r.y + r.h * 0.84, r.h * 0.2, '#fff', 'left'); }
+      }
+    } else testo(ctx, String(recordCorsa), c.x + c.w / 2, c.y + c.h * 0.84, c.h * 0.2, '#fff', 'left');
   }
 
   function disegnaScelta() {
@@ -1026,7 +1137,8 @@ export function avvia(amb) {
       const px = bx + i * (pw + 8);
       rrect(ctx, px, py, pw, ph, ph / 2); ctx.fillStyle = e.col; ctx.fill(); tratto(ctx, 4);
       disegnaSprite(e.pers, px + ph * 0.55, py + ph * 0.95, ph * 0.9 * proporzione(e.pers), ph * 0.9, {});
-      testo(ctx, String(e.v), px + pw - ph * 0.3, py + ph * 0.55, ph * 0.72, '#fff', 'right');
+      const et = sd.gioco === 'stella' ? (haArrivato(e.v) ? tempoDaPunteggio(e.v).toFixed(1) : Math.round(e.v / 10) + '%') : String(e.v); // Stella: strada fatta o tempo di arrivo
+      testo(ctx, et, px + pw - ph * 0.3, py + ph * 0.55, ph * 0.72, '#fff', 'right');
     });
     if (sd.pausaRemota && !sd.pausaLocale) testo(ctx, '||', W / 2, H * 0.5, S * 1.4, '#fff');
   }
@@ -1035,7 +1147,8 @@ export function avvia(amb) {
     const l = layoutDueCompleto();
     const m = { W, H, ins, S: misura(), tempo, l };
     const giocando = sd.fase === 'conto' || sd.fase === 'partita';
-    if (giocando && sd.gioco === 'corsa' && corsa.stato()) corsa.disegna();
+    if (giocando && sd.gioco === 'stella' && stella.stato()) stella.disegna();
+    else if (giocando && sd.gioco === 'corsa' && corsa.stato()) corsa.disegna();
     else {
       disegnaSfondo();
       if (giocando && sd.gioco === 'acchiappa') disegnaPartitaDue(sd);
@@ -1061,7 +1174,7 @@ export function avvia(amb) {
     if (schermata === 'home') disegnaHome();
     else if (schermata === 'scelta') disegnaScelta();
     else if (schermata === 'livello') disegnaLivello();
-    else if (schermata === 'partita') { if (gioco === 'corsa') disegnaPartitaCorsa(); else { disegnaSfondo(); disegnaPartita(); } }
+    else if (schermata === 'partita') { if (gioco === 'stella') disegnaPartitaStella(); else if (gioco === 'corsa') disegnaPartitaCorsa(); else { disegnaSfondo(); disegnaPartita(); } }
     else if (schermata === 'fine') disegnaFine();
     else if (schermata === 'due') disegnaDue();
   }
@@ -1088,6 +1201,18 @@ export function avvia(amb) {
     fine = { punteggio: stc.metri, nuovo: r.nuovo && stc.cfg.id === 'sfida', record: r.record, stelle: stc.stelle };
     schermata = 'fine'; pausa = false; puntatore = null;
   }
+  function terminaStella() {
+    const st = stella.stato();
+    const tempoGara = Math.round(st.tempoArrivo * 10) / 10;
+    const r = aggiornaRecordTempo(recordStella[livelloStella], tempoGara);
+    if (r.nuovo) {
+      recordStella[livelloStella] = r.record; scrivi('record-stella-' + livelloStella, r.record);
+      coriandoli(W / scala() / 2, 200, 120, W / scala());
+      audio.suona('fuga');
+    }
+    fine = { punteggio: tempoGara.toFixed(1), nuovo: r.nuovo, record: r.record.toFixed(1), tempo: tempoGara };
+    schermata = 'fine'; pausa = false; puntatore = null; ditiStella = new Set(); stella.ferma();
+  }
   function aggiornaScena(dt) {
     tempo += dt;
     if (trema > 0) trema = Math.max(0, trema - dt);
@@ -1107,6 +1232,9 @@ export function avvia(amb) {
         coriandoli(w / 2, 200, 120, w); audio.suona('festa');
       }
       aggiornaParticelle(dt);
+    } else if (schermata === 'partita' && gioco === 'stella' && stella.stato() && !pausa) {
+      stella.aggiorna(dt);
+      if (stella.finita && stella.fineT > 1.5) terminaStella();
     } else if (schermata === 'partita' && gioco === 'corsa' && corsa.stato() && !pausa) {
       corsa.aggiorna(dt, rng);
       if (corsa.finita) {
@@ -1161,7 +1289,7 @@ export function avvia(amb) {
   // Interfaccia per i test.
   return {
     stato: () => ({
-      schermata, gioco, modalita, livelloCorsa, personaggio, pausa, partita, corsa: corsa.stato(), posCattivo: (gap) => corsa.posCattivo(gap), fine, record, recordCorsa,
+      schermata, gioco, modalita, livelloCorsa, personaggio, pausa, partita, corsa: corsa.stato(), stella: stella.stato(), livelloStella, recordStella, posCattivo: (gap) => corsa.posCattivo(gap), fine, record, recordCorsa,
       particelle: particelle.length, audioAttivo: audio.attivo, due: schermata === 'due' ? due.stato : null,
     }),
     due,
