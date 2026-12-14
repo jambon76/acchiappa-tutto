@@ -1,6 +1,6 @@
 // Service worker: cache-first con fallback alla rete.
 // Quando cambi un file del gioco, incrementa VERSIONE (vedi README).
-const VERSIONE = 'v3';
+const VERSIONE = 'v4';
 const CACHE = 'acchiappa-tutto-' + VERSIONE;
 
 const ESSENZIALI = [
@@ -11,6 +11,11 @@ const ESSENZIALI = [
   './logica.js',
   './logica-corsa.js',
   './corsa.js',
+  './rete.js',
+  './logica-due.js',
+  './due.js',
+  './schermate-due.js',
+  './vendor/peerjs.min.js',
   './manifest.webmanifest',
 ];
 // Le immagini sono in cache "se ci sono": se una manca il gioco usa i segnaposto.
@@ -44,6 +49,8 @@ self.addEventListener('activate', (evento) => {
 self.addEventListener('fetch', (evento) => {
   const richiesta = evento.request;
   if (richiesta.method !== 'GET') return;
+  // altre origini (es. il servizio di abbinamento di "In due"): il service worker non se ne occupa
+  if (new URL(richiesta.url).origin !== self.location.origin) return;
   evento.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const trovata = await cache.match(richiesta, { ignoreSearch: true });

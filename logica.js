@@ -33,6 +33,18 @@ export const MODALITA = {
     crescita: { velocita: 0.09, intervallo: 0.93, probCattivi: 0.015 },
     tetto: { velocita: 560, intervalloMin: 0.6, probCattivi: 0.4 },
   },
+  // "In due": uno contro l'altro nello stesso campo, niente vite; il ritmo cresce piano in 90 secondi.
+  due: {
+    id: 'due',
+    vite: null,
+    cattiviTolgonoVite: false,
+    comboAttiva: false,
+    passo: 20,
+    maxLivello: 4,
+    base: { velocita: 260, intervallo: 1.2, probCattivi: 0.2 },
+    crescita: { velocita: 0.06, intervallo: 0.92, probCattivi: 0.01 },
+    tetto: { velocita: 330, intervalloMin: 0.8, probCattivi: 0.25 },
+  },
 };
 
 // RNG deterministico (mulberry32)
@@ -84,9 +96,10 @@ export function aggiornaRecord(record, punteggio) {
   return { record: vecchio, nuovo: false };
 }
 
-export function rettangoloGiocatore(st) {
-  const p = st.pg;
-  return { x: p.x - p.w * 0.42, y: p.y + p.h * 0.05, w: p.w * 0.84, h: p.h * 0.6 };
+// p.area (solo "In due") allarga la zona di presa in larghezza: 1 = normale, 1.4 = +40% (handicap del livello Facile).
+export function rettangoloGiocatore(st, p = st.pg) {
+  const k = p.area || 1;
+  return { x: p.x - p.w * 0.42 * k, y: p.y + p.h * 0.05, w: p.w * 0.84 * k, h: p.h * 0.6 };
 }
 
 export function creaStato(opz = {}) {
@@ -116,6 +129,11 @@ export function creaStato(opz = {}) {
     finita: false,
     eventi: [],
   };
+  if (opz.avv) { // "In due": secondo giocatore nello stesso campo (pg = chi ospita, avv = chi entra)
+    st.avv = { x: w * 0.75, mira: w * 0.75, aspect: opz.aspectAvv || st.pg.aspect, w: 0, h: 0, y: 0, vx: 0, tilt: 0 };
+    st.pg.x = w * 0.25; st.pg.mira = w * 0.25;
+    for (const p of [st.pg, st.avv]) { p.stordito = 0; p.area = 1; p.punti = 0; }
+  }
   adattaDimensioni(st, opz.margineBasso, opz.margineAlto);
   return st;
 }
@@ -134,6 +152,14 @@ export function adattaDimensioni(st, margineBasso = 20, margineAlto = 90) {
   if (c.stato === 'cammina' || c.stato === 'carica') c.y = c.baseY;
   p.x = limita(p.x, p.w * 0.3, st.w - p.w * 0.3);
   p.mira = limita(p.mira, p.w * 0.3, st.w - p.w * 0.3);
+  const a = st.avv;
+  if (a) {
+    a.h = p.h; a.w = a.h * a.aspect;
+    if (a.w > st.w * 0.36) { a.w = st.w * 0.36; a.h = a.w / a.aspect; }
+    a.y = st.h - a.h - margineBasso;
+    a.x = limita(a.x, a.w * 0.3, st.w - a.w * 0.3);
+    a.mira = limita(a.mira, a.w * 0.3, st.w - a.w * 0.3);
+  }
   c.x = limita(c.x, c.w / 2, st.w - c.w / 2);
   c.tx = limita(c.tx, c.w / 2, st.w - c.w / 2);
 }
@@ -149,6 +175,7 @@ export function ridimensiona(st, nuovaW, margineBasso, margineAlto) {
   const k = nuovaW / st.w;
   st.w = nuovaW;
   st.pg.x *= k; st.pg.mira *= k;
+  if (st.avv) { st.avv.x *= k; st.avv.mira *= k; }
   st.cattivo.x *= k; st.cattivo.tx *= k;
   for (const o of st.oggetti) { o.x *= k; o.x0 *= k; }
   adattaDimensioni(st, margineBasso, margineAlto);
@@ -159,7 +186,30 @@ export function impostaMira(st, x) {
   p.mira = limita(x, p.w * 0.3, st.w - p.w * 0.3);
 }
 
+// Seconda mira ("In due"): la posizione arriva dal dito dell'altro dispositivo.
+export function impostaMiraAvv(st, x) {
+  const p = st.avv;
+  if (p) p.mira = limita(x, p.w * 0.3, st.w - p.w * 0.3);
+}
+
+// Un giocatore insegue la sua mira. Se e' stordito (solo "In due") sta fermo.
+export function muoviP(p, dt) {
+  if (p.stordito > 0) {
+    p.stordito = Math.max(0, p.stordito - dt);
+    p.vx = 0;
+    p.tilt += (0 - p.tilt) * (1 - Math.exp(-dt * 10));
+    return;
+  }
+  const nuovo = p.x + (p.mira - p.x) * (1 - Math.exp(-dt * 12));
+  const vx = dt > 0 ? (nuovo - p.x) / dt : 0;
+  p.x = nuovo;
+  p.vx = vx;
+  const tiltBersaglio = limita(vx / 2400, -0.22, 0.22);
+  p.tilt += (tiltBersaglio - p.tilt) * (1 - Math.exp(-dt * 10));
+}
+
 function muoviGiocatore(st, dt) {
+  if (st.avv) { muoviP(st.pg, dt); muoviP(st.avv, dt); return; }
   const p = st.pg;
   const nuovo = p.x + (p.mira - p.x) * (1 - Math.exp(-dt * 12));
   const vx = dt > 0 ? (nuovo - p.x) / dt : 0;
@@ -319,6 +369,35 @@ export function prendi(st, o, rng = Math.random) {
   }
 }
 
+// Stordimento (secondi) per chi prende una cosa cattiva in "In due": Sfida 1 s, Facile 0,4 s. Nessuno perde punti.
+export const STORDIMENTO = { sfida: 1, facile: 0.4 };
+
+// "In due": applica la presa di un oggetto a uno dei due giocatori (p = st.pg o st.avv).
+// Una cosa buona vale +1 al giocatore; una cattiva lo stordisce.
+export function prendiDue(st, o, p, indice) {
+  if (o.buono) {
+    p.punti++;
+    st.eventi.push({ tipo: 'presa', ogg: o, chi: indice, x: o.x, y: o.y });
+  } else {
+    p.stordito = STORDIMENTO[p.livello] ?? STORDIMENTO.sfida;
+    st.eventi.push({ tipo: 'cattivo', ogg: o, chi: indice, x: o.x, y: o.y });
+  }
+}
+
+// Un oggetto, due possibili prenditori: se toccano insieme vince chi ha l'indice che
+// alterna con l'id dell'oggetto, cosi' nessuno e' favorito e l'oggetto conta una volta sola.
+function prenditoreDue(st, o) {
+  const giocatori = [st.pg, st.avv];
+  const ordine = o.id % 2 === 0 ? [0, 1] : [1, 0];
+  for (const i of ordine) {
+    const p = giocatori[i];
+    if (p.stordito > 0 && !o.buono) continue; // gia' stordito: la cosa cattiva lo manca
+    const r = rettangoloGiocatore(st, p);
+    if (collisione(o, r, o.buono ? { fattore: 1, margine: 12 } : { fattore: 0.8, margine: 0 })) return i;
+  }
+  return -1;
+}
+
 // Un passo di simulazione. Ritorna gli eventi accaduti (e li svuota).
 export function aggiorna(st, dt, rng) {
   if (st.finita) return [];
@@ -334,11 +413,15 @@ export function aggiorna(st, dt, rng) {
     o.y += o.vy * dt;
     o.rot += o.vrot * dt;
     o.x = o.x0 + Math.sin(o.fase + o.t * o.freq) * o.amp;
-    if (!st.finita && collisione(o, rect, o.buono ? { fattore: 1, margine: 12 } : { fattore: 0.8, margine: 0 })) {
+    if (st.avv) {
+      const i = prenditoreDue(st, o);
+      if (i >= 0) { prendiDue(st, o, i === 0 ? st.pg : st.avv, i); continue; }
+    } else if (!st.finita && collisione(o, rect, o.buono ? { fattore: 1, margine: 12 } : { fattore: 0.8, margine: 0 })) {
       prendi(st, o, rng);
       continue;
     }
     if (o.y - o.r > st.h) {
+      if (st.avv) continue;
       if (o.buono) {
         st.mancate++;
         if (st.cfg.comboAttiva) st.combo = 0; // perdere un buono azzera la combo, NON toglie vite

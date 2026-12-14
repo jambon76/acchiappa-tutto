@@ -79,6 +79,23 @@ export const MODALITA_CORSA = {
     gapStart: 0.9, gapBase: 0.12, gapVita: 0.28, colpoGap: 0.3, recupero: 0.05,
     cuoreOgni: [2400, 3800],
   },
+  // "Scappa in due": la PISTA e' uguale per entrambi (stesso seed, vedi st.versus), qui ci sono solo i
+  // valori che la determinano. Niente vite, nessuna eliminazione. Il livello scelto da ciascuno non
+  // cambia la pista ma solo l'handicap personale (vedi HANDICAP_CORSA in logica-due.js).
+  due: {
+    id: 'due',
+    vite: null,
+    passo: 30,
+    maxLivello: 3,
+    velocita: { base: 270, crescita: 0.04, tetto: 310 },
+    extraMin: [0.6, 0.3],
+    extraMax: [1.6, 0.8],
+    probLancio: [0.12, 0.25],
+    probPremi: 0.7,
+    gapStart: 0.75, gapMin: 0.15, gapMax: 0.9, colpoGap: 0.3, recupero: 0.05,
+    cuoreOgni: [1500, 2400],
+    puntiStella: 10,
+  },
 };
 
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -113,7 +130,22 @@ export function difficoltaCorsa(cfg, t) {
   };
 }
 
+// Tempo (s) con cui la pista raggiunge la posizione s, in un modello che NON dipende da chi corre.
+// Serve a generare la stessa pista su due dispositivi diversi (stessi seed => stessi pericoli).
+export function tempoPista(cfg, s) {
+  const h = 0.1;
+  let t = 0, v = cfg.velocita.base, d = 0;
+  while (d < s && t < 3600) {
+    const dif = difficoltaCorsa(cfg, t);
+    v += limita(dif.velocita - v, -100 * h, 100 * h);
+    d += v * h;
+    t += h;
+  }
+  return t;
+}
+
 // ---------- stato ----------
+// opz.versus = { penalita, invuln, colpoGap }: modalita' "In due" (nessuna eliminazione, pista indipendente dal giocatore).
 export function creaStatoCorsa(opz = {}) {
   const cfg = MODALITA_CORSA[opz.livello || 'facile'];
   const w = opz.w || 562;
@@ -139,6 +171,8 @@ export function creaStatoCorsa(opz = {}) {
     sPrimo: 800, // posizione del primo pericolo
     cuoreS: 1200,
     nextId: 1,
+    versus: opz.versus || null,
+    pen: 0, // metri persi per i colpi (solo versus)
   };
   return st;
 }
@@ -150,6 +184,7 @@ export function ridimensiona(st, nuovaW) {
 
 export function gapMassimo(st) {
   const c = st.cfg;
+  if (st.versus) return c.gapMax;
   return c.vite ? c.gapBase + c.gapVita * st.vite : c.gapMax;
 }
 
@@ -182,9 +217,10 @@ export function genera(st, rng) {
   while ((st.ultimo ? st.ultimo.s : st.sPrimo) < st.distanza + ORIZZONTE) {
     const sPrec = st.ultimo ? st.ultimo.s : null;
     const base = sPrec == null ? st.sPrimo : sPrec;
-    const stimaT = st.t + Math.max(0, base - st.distanza) / Math.max(st.velocita, 1);
+    const vs = !!st.versus; // in versus la pista non guarda il giocatore: solo seed e posizione
+    const stimaT = vs ? tempoPista(cfg, base) : st.t + Math.max(0, base - st.distanza) / Math.max(st.velocita, 1);
     const dif = difficoltaCorsa(cfg, stimaT);
-    const vArr = Math.max(dif.velocita, st.velocita);
+    const vArr = vs ? dif.velocita : Math.max(dif.velocita, st.velocita);
 
     let lancio = rng() < dif.probLancio;
     const tipoOst = ostacoloCasuale(rng);
@@ -193,7 +229,7 @@ export function genera(st, rng) {
     const s = sPrec == null ? st.sPrimo : sPrec + dMin(vArr, st.ultimo.w, wNuovo) * (1 + extra);
     const aim = rng() * LANCIO.aimMax;
     // Un lancio ha bisogno del tempo per avvisare e volare prima di cadere.
-    if (lancio && s - aim - st.distanza < vArr * (T_AVVISO + T_VOLO) + 60) lancio = false;
+    if (lancio && s - aim - (vs ? 0 : st.distanza) < vArr * (T_AVVISO + T_VOLO) + 60) lancio = false;
 
     let pericolo;
     if (lancio) {
@@ -248,6 +284,15 @@ function colpisci(st, ev, dx, y, causa) {
   if (st.invuln > 0 || st.finita) return;
   const c = st.cfg;
   st.colpi++;
+  if (st.versus) {
+    // In due nessuno viene eliminato: il colpo costa qualche metro, avvicina il cattivo e da' un po' di invulnerabilita'.
+    st.pen += st.versus.penalita;
+    st.invuln = st.versus.invuln;
+    st.smorfia = T_SMORFIA;
+    st.gap = Math.max(c.gapMin, st.gap - (st.versus.colpoGap ?? c.colpoGap));
+    ev.push({ tipo: 'colpo', dx, y, causa, finita: false });
+    return;
+  }
   st.invuln = T_INVULN;
   st.smorfia = T_SMORFIA;
   if (c.vite) {
@@ -340,7 +385,9 @@ function passo(st, h, ev) {
     }
   }
   st.metri = Math.floor(st.distanza / UNITA_METRO);
-  st.punteggio = st.metri;
+  st.punteggio = st.versus
+    ? Math.max(0, st.metri + st.stelle * st.cfg.puntiStella - Math.floor(st.pen))
+    : st.metri;
 }
 
 function pulisci(st) {

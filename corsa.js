@@ -57,6 +57,7 @@ export function decorazioniHome({ W, H, ins, bottoni, prop, margine = 6 }) {
 // Valori ricavati dall'alpha dei PNG con `node strumenti/fianchi.mjs` (pixel dei PNG a 600+bordo di altezza):
 //  w,h       dimensioni del PNG;  fianchi  riga dove la sagoma si divide in due gambe (il busto sta sopra)
 //  split     x del taglio fra le gambe (cade nel vuoto trasparente);  pivSx/pivDx  x dei perni delle anche (a riga `fianchi`)
+export const COLORE_RIVALE = '#ff8a3d'; // freccia sopra l'altro corridore
 export const FIANCHI = {
   a: { w: 409, h: 632, fianchi: 522, split: 205, pivSx: 132, pivDx: 279 },
   b: { w: 386, h: 632, fianchi: 498, split: 174, pivSx: 127, pivDx: 232 },
@@ -92,18 +93,28 @@ export function creaCorsa(d) {
   let gapVis = 0; // posizione "morbida" del cattivo
   let giroT = 99; // tempo dall'ultimo doppio salto (per la capriola)
   let fineT = 0;
+  let rivale = null; // secondo corridore ("In due")
   const mani = new WeakMap(); // dove stava il cattivo quando ha lanciato
 
   const misure = () => d.dim();
 
   // ---------- ciclo di vita ----------
-  function inizia(livello, pers) {
+  // opz (solo "In due"): { versus: {penalita, invuln, colpoGap}, rivale: 'a'|'b' }. La pista e' quella di
+  // MODALITA_CORSA.due per entrambi; chi chiama passa l'rng seminato col seed condiviso a aggiorna().
+  function inizia(livello, pers, opz) {
     const { W, s } = misure();
     personaggio = pers;
-    st = C.creaStatoCorsa({ livello, w: W / s });
+    st = C.creaStatoCorsa({ livello: opz && opz.versus ? 'due' : livello, w: W / s, versus: opz && opz.versus });
+    rivale = opz && opz.versus ? { pers: opz.rivale || 'b', metri: 0, stelle: 0, pen: 0, y: 0, yVis: 0, inv: 0, visto: false } : null;
     anim = 0; fasePg = 0; faseCattivo = 0; gapVis = st.gap; giroT = 99; fineT = 0;
   }
-  function ferma() { st = null; }
+  function ferma() { st = null; rivale = null; }
+  // Stato dell'altro corridore, ricevuto dalla rete (solo "In due").
+  function impostaRivale(dato) {
+    if (!rivale || !dato) return;
+    rivale.metri = dato.metri; rivale.stelle = dato.stelle; rivale.pen = dato.pen; rivale.y = dato.y; rivale.inv = dato.inv || 0;
+    if (!rivale.visto) { rivale.yVis = dato.y; rivale.visto = true; }
+  }
   function ridimensiona() {
     if (!st) return;
     const { W, s } = misure();
@@ -167,6 +178,7 @@ export function creaCorsa(d) {
     giroT += dt;
     eventi(C.aggiorna(st, dt, rng));
     gapVis += (st.gap - gapVis) * Math.min(1, dt * 6);
+    if (rivale) rivale.yVis += (rivale.y - rivale.yVis) * Math.min(1, dt * 14);
     if (st.finita) fineT += dt;
   }
 
@@ -344,6 +356,26 @@ export function creaCorsa(d) {
       testo(ctx, '!', x + cw * 0.3, C.TERRA_Y - ALTEZZA_CATTIVO - 34, 70 * b, '#ff4d4d');
     }
   }
+  // Il secondo corridore: stessa pista, un po' trasparente e spostato avanti o indietro in base a chi e' in testa,
+  // con una piccola freccia colorata sopra la testa per distinguerlo da chi gioca qui.
+  function disegnaRivale() {
+    if (!rivale || !rivale.visto) return;
+    const asp = proporzione(rivale.pers);
+    const w = C.PG_DISEGNO * asp, h = C.PG_DISEGNO;
+    const mioPunteggio = st.metri;
+    const dx = limita((rivale.metri - mioPunteggio) * 8, -140, 140);
+    const x = st.pg.x + dx;
+    const y = rivale.yVis;
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.beginPath(); ctx.ellipse(x, C.TERRA_Y + 4, w * 0.36, 9, 0, 0, 6.2832); ctx.fill();
+    ctx.globalAlpha = rivale.inv > 0 && Math.floor(anim * 14) % 2 === 1 ? 0.2 : 0.55;
+    const aria = y > 4;
+    const pose = poseCorsa(fasePg + 1.3, { aria, vy: aria ? 200 : 0, velocita: st.velocita, dir: 1 });
+    disegnaMarionetta(rivale.pers, x, C.TERRA_Y - y, w, h, { rot: 0, sx: 1, sy: 1 }, pose);
+    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.moveTo(x - 16, C.TERRA_Y - y - h - 34); ctx.lineTo(x + 16, C.TERRA_Y - y - h - 34); ctx.lineTo(x, C.TERRA_Y - y - h - 10); ctx.closePath();
+    pennello(ctx, COLORE_RIVALE, 4);
+  }
   function disegnaProtagonista() {
     const p = st.pg;
     const asp = proporzione(personaggio);
@@ -442,6 +474,7 @@ export function creaCorsa(d) {
       }
     }
     disegnaCattivo();
+    disegnaRivale();
     disegnaProtagonista();
     const fT = fx.festaT();
     if (fT > 0) {
@@ -461,6 +494,7 @@ export function creaCorsa(d) {
   // ---------- HUD (in pixel dello schermo) ----------
   function disegnaHud() {
     const { W, ins, S } = misure();
+    if (st.versus) return; // in due il tempo e i punteggi li disegna la schermata di partita
     if (st.cfg.id === 'sfida') {
       const hs = Math.max(26, S * 0.45);
       const destra = W - ins.r - 16;
@@ -485,7 +519,7 @@ export function creaCorsa(d) {
   }
 
   return {
-    inizia, ferma, ridimensiona, tocco, aggiorna, disegna, disegnaHud,
+    inizia, ferma, ridimensiona, impostaRivale, tocco, aggiorna, disegna, disegnaHud,
     stato: () => st,
     posCattivo,
     get finita() { return !!(st && st.finita); },

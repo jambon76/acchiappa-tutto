@@ -8,13 +8,20 @@ Gioco per due bambine (4 e 9 anni), giocabile senza leggere. Si muove il persona
 - Scappa! (la protagonista che corre col cattivo dietro): corsa laterale, un tocco = salto, secondo tocco in aria = doppio salto. Si scelgono prima la protagonista e poi Facile (arcobaleno: lenta, nessun game over, il cattivo si avvicina ma non la prende) o Sfida (stella: 3 cuori, sempre piu veloce, finisce quando il cattivo la prende; record in metri salvato a parte nella chiave `acchiappa-tutto:record-scappa`). Stelle da raccogliere, cuori che allontanano il cattivo. Regole in `logica-corsa.js`, disegno in `corsa.js`. Nella corsa i personaggi corrono "a marionetta": le immagini (in `img/`) non vengono ridisegnate, `corsa.js` le taglia ai fianchi e muove le gambe in controfase (tabella `FIANCHI` ricavata con `node strumenti/fianchi.mjs`, anteprima con `node strumenti/anteprima-marionetta.mjs`); se l'immagine non e caricata resta il segnaposto.
 - Si trascina il dito in orizzontale ovunque sullo schermo. Pulsante pausa e casa sempre visibili.
 
+## In due (online, due dispositivi)
+- Serve internet (se manca, il gioco lo mostra subito). Dalla Home: bottone "In due" (i due personaggi). Uno preme Crea e vede un codice di 4 cifre grandi; l'altro preme Entra e lo digita sul tastierino. Poi, nella stanza: chi ha creato sceglie il gioco (Acchiappa o Scappa!), ognuno sceglie personaggio (anche lo stesso: si distingue per il colore e la freccia, blu = tu, arancione = l'altro) e livello (Facile o Sfida), poi il tasto "pronti". Conto alla rovescia 3-2-1 sincronizzato e partita a tempo (90 secondi). A fine partita: punteggi, vincitore (coppa) o pareggio, rivincita o casa.
+- Acchiappa in due: stesso campo, stessi oggetti, vince il punto chi li prende per primo; chi crea fa da arbitro. Cosa buona +1, cosa cattiva = 1 secondo di stordimento in Sfida e 0,4 s in Facile (nessun punto perso). In Facile l'area di presa e piu grande del 40%.
+- Scappa! in due: stessa pista (stesso seme) per entrambi, ognuno corre sul proprio dispositivo e vede l'altro come secondo corridore trasparente. Nessuna eliminazione: un colpo avvicina il cattivo e costa metri. Punteggio = metri + stelle x 10.
+- Servizio usato: PeerJS (libreria in `vendor/peerjs.min.js`, licenza MIT, testo in `vendor/LICENSE-peerjs.txt`) con il suo servizio pubblico di abbinamento (`0.peerjs.com`). Il servizio vede il codice stanza e l'indirizzo IP dei due dispositivi; poi i dati di gioco passano direttamente da un dispositivo all'altro (WebRTC). I messaggi non contengono dati personali: solo personaggio, livello e stato di gioco. La libreria si carica solo quando si entra in "In due".
+- Struttura: `rete.js` (trasporto PeerJS dietro un'interfaccia "canale"), `due.js` (stanza, protocollo, sincronizzazione), `logica-due.js` (regole e messaggi, puri), `schermate-due.js` (layout e disegno). Le prove usano un canale in memoria: niente rete.
+
 ## Aggiungere alla Home (iPad / iPhone)
 1. Aprire il sito in Safari.
 2. Tasto Condividi, poi "Aggiungi alla schermata Home".
 3. Aprirlo dall'icona: funziona anche offline dopo la prima apertura.
 
 ## Aggiornare dopo una modifica
-In `sw.js` cambiare la costante `VERSIONE` (ora e `'v3'`; la prossima sara `'v4'`): la vecchia cache viene cancellata e i file nuovi scaricati.
+In `sw.js` cambiare la costante `VERSIONE` (ora e `'v4'`; la prossima sara `'v5'`): la vecchia cache viene cancellata e i file nuovi scaricati.
 
 ## Prove
 `node --test test/*.test.mjs` (Node 22; senza dipendenze).
